@@ -6,7 +6,6 @@ export const APPEARANCE_THEMES = [
   { value: 'spring', label: 'Весна' },
   { value: 'summer', label: 'Лето' },
   { value: 'autumn', label: 'Осень' },
-  { value: 'winter', label: 'Зима' },
   { value: 'new-year', label: 'Новогоднее' },
   { value: 'may-9', label: '9 мая' },
 ];

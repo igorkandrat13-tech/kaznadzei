@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { SectionHeader } from '../adminUI';
 import { toUserErrorMessage } from '../api';
 import { APPEARANCE_THEMES, useAppearance } from '../appearance/AppearanceContext';
-import { AppearanceDecor, AppearanceHeader, NewYearButtonDecoration, NewYearModalDecoration } from '../appearance/AppearanceDecor';
+import { AppearanceButtonDecoration, AppearanceDecor, AppearanceHeader, AppearanceModalDecoration } from '../appearance/AppearanceDecor';
 import { Button, getButtonClassName } from '../ui';
 
 const SAMPLE_ITEMS = [
@@ -27,7 +27,7 @@ function AppearancePreview({ appearance, showModal }) {
           <strong>Заказы</strong>
           <span className={getButtonClassName({ size: 'sm', className: 'orders-header-create-btn appearance-button-anchor' })}>
             Новый заказ
-            <NewYearButtonDecoration previewAppearance={appearance} />
+            <AppearanceButtonDecoration previewAppearance={appearance} />
           </span>
         </div>
         <table className="appearance-preview-table">
@@ -48,7 +48,7 @@ function AppearancePreview({ appearance, showModal }) {
       {showModal && (
         <div className="appearance-preview-overlay">
           <div className="appearance-preview-dialog-frame">
-            {theme === 'new-year' && <NewYearModalDecoration animated={appearance.appearanceAnimations} />}
+            <AppearanceModalDecoration appearance={appearance} />
             <div className="appearance-preview-dialog">
               <div className="appearance-preview-dialog-title">Новый заказ <span aria-hidden="true">×</span></div>
               <div className="appearance-preview-fields">

@@ -1,4 +1,4 @@
-const { APPEARANCE_THEMES } = require('../config/appearance');
+const { APPEARANCE_THEMES, resolveAppearanceTheme } = require('../config/appearance');
 
 function fail(message, status = 400) {
   const error = new Error(message);
@@ -477,8 +477,9 @@ function sanitizeSettingsInput(payload, options = {}) {
   const data = {};
 
   if (payload.appearanceTheme !== undefined) {
-    if (!APPEARANCE_THEMES.has(payload.appearanceTheme)) fail('Выберите доступное оформление приложения.');
-    data.appearanceTheme = payload.appearanceTheme;
+    const theme = resolveAppearanceTheme(payload.appearanceTheme);
+    if (!APPEARANCE_THEMES.has(theme)) fail('Выберите доступное оформление приложения.');
+    data.appearanceTheme = theme;
   }
   if (payload.appearanceAnimations !== undefined) {
     data.appearanceAnimations = normalizeBoolean(payload.appearanceAnimations, 'appearanceAnimations');

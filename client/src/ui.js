@@ -1,7 +1,7 @@
 import React from 'react';
 import useEscapeKey from './useEscapeKey';
 import { useAppearance } from './appearance/AppearanceContext';
-import { NewYearModalDecoration } from './appearance/AppearanceDecor';
+import { AppearanceModalDecoration } from './appearance/AppearanceDecor';
 
 const BUTTON_VARIANT_CLASS = {
   default: '',
@@ -62,7 +62,7 @@ export function Modal({
   children,
 }) {
   const { appearance } = useAppearance();
-  const festive = appearance.appearanceTheme === 'new-year';
+  const decorated = appearance.appearanceTheme !== 'standard';
   const canClose = typeof onClose === 'function' && !closeDisabled;
 
   useEscapeKey(() => {
@@ -79,8 +79,8 @@ export function Modal({
   );
   return (
     <div className="modal-overlay" onClick={canClose ? onClose : undefined}>
-      <div className={frameClassName} data-season={festive ? 'new-year' : undefined}>
-        {festive && <NewYearModalDecoration animated={appearance.appearanceAnimations} />}
+      <div className={frameClassName} data-season={decorated ? appearance.appearanceTheme : undefined}>
+        {decorated && <AppearanceModalDecoration appearance={appearance} />}
         <div className={windowClassName} onClick={(event) => event.stopPropagation()}>
           {children}
         </div>
