@@ -7435,7 +7435,8 @@ body .role-allowed-column-marker {
   line-height: 1.45;
 }
 
-.confirm-dialog {
+.confirm-dialog,
+.appearance-modal-frame-confirm {
   width: min(100%, 520px);
 }
 

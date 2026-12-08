@@ -334,7 +334,7 @@ function AppLayout() {
                     className={`App-header ${mobileMenuOpen ? 'App-header-mobile-open' : ''} ${centeredHeaderLogoRoute ? 'App-header-logo-centered' : ''}`}
                     style={{ '--header-logo-image': `url("${HEADER_LOGO_SRC}")` }}
                 >
-                    <AppearanceHeader theme={appearance.appearanceTheme} />
+                    <AppearanceHeader appearance={appearance} />
                     <div className="App-header-main">
                         <div className="App-header-orders-zone">
                             {canAccessOrders && ordersRoute ? (

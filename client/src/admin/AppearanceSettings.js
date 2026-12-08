@@ -19,7 +19,7 @@ function AppearancePreview({ appearance, showModal }) {
     <figure className="appearance-preview" aria-label={`${showModal ? 'Модальное окно' : 'Таблица заказов'}. Оформление «${themeLabel}».`} role="img">
       <AppearanceDecor appearance={appearance} preview />
       <div className="appearance-preview-brand">
-        <AppearanceHeader theme={theme} />
+        <AppearanceHeader appearance={appearance} />
         <strong>Kaznadzei</strong>
       </div>
       <div className="appearance-preview-content">
@@ -27,7 +27,7 @@ function AppearancePreview({ appearance, showModal }) {
           <strong>Заказы</strong>
           <span className={getButtonClassName({ size: 'sm', className: 'orders-header-create-btn appearance-button-anchor' })}>
             Новый заказ
-            <NewYearButtonDecoration theme={theme} />
+            <NewYearButtonDecoration previewAppearance={appearance} />
           </span>
         </div>
         <table className="appearance-preview-table">
@@ -47,16 +47,18 @@ function AppearancePreview({ appearance, showModal }) {
       </div>
       {showModal && (
         <div className="appearance-preview-overlay">
-          <div className="appearance-preview-dialog">
-            {theme === 'new-year' && <NewYearModalDecoration />}
-            <div className="appearance-preview-dialog-title">Новый заказ <span aria-hidden="true">×</span></div>
-            <div className="appearance-preview-fields">
-              <div><span>Номер заказа</span><strong>100</strong></div>
-              <div><span>Заказчик</span><strong>Тестовый заказчик</strong></div>
-            </div>
-            <div className="appearance-preview-dialog-actions">
-              <span className={getButtonClassName({ size: 'sm' })}>Отмена</span>
-              <span className={getButtonClassName({ variant: 'success', size: 'sm' })}>Создать заказ</span>
+          <div className="appearance-preview-dialog-frame">
+            {theme === 'new-year' && <NewYearModalDecoration animated={appearance.appearanceAnimations} />}
+            <div className="appearance-preview-dialog">
+              <div className="appearance-preview-dialog-title">Новый заказ <span aria-hidden="true">×</span></div>
+              <div className="appearance-preview-fields">
+                <div><span>Номер заказа</span><strong>100</strong></div>
+                <div><span>Заказчик</span><strong>Тестовый заказчик</strong></div>
+              </div>
+              <div className="appearance-preview-dialog-actions">
+                <span className={getButtonClassName({ size: 'sm' })}>Отмена</span>
+                <span className={getButtonClassName({ variant: 'success', size: 'sm' })}>Создать заказ</span>
+              </div>
             </div>
           </div>
         </div>
@@ -128,7 +130,7 @@ export default function AppearanceSettings() {
               onChange={(event) => change('appearanceAnimations', event.target.checked)}
               disabled={loading || saving}
             />
-            Анимация снега
+            Анимация оформления
           </label>
         </div>
         <div className="appearance-preview-panel">

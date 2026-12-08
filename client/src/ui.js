@@ -71,12 +71,19 @@ export function Modal({
 
   if (!open) return null;
 
-  const windowClassName = getModalWindowClassName({ size, className: cn(className, festive && 'appearance-modal-anchor') });
+  const windowClassName = getModalWindowClassName({ size, className });
+  const frameClassName = cn(
+    'appearance-modal-frame',
+    MODAL_SIZE_CLASS[size] || MODAL_SIZE_CLASS.lg,
+    className.split(/\s+/).includes('confirm-dialog') && 'appearance-modal-frame-confirm',
+  );
   return (
     <div className="modal-overlay" onClick={canClose ? onClose : undefined}>
-      <div className={windowClassName} onClick={(event) => event.stopPropagation()}>
-        {festive && <NewYearModalDecoration />}
-        {children}
+      <div className={frameClassName} data-season={festive ? 'new-year' : undefined}>
+        {festive && <NewYearModalDecoration animated={appearance.appearanceAnimations} />}
+        <div className={windowClassName} onClick={(event) => event.stopPropagation()}>
+          {children}
+        </div>
       </div>
     </div>
   );

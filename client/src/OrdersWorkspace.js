@@ -3696,20 +3696,22 @@ function OrdersWorkspace() {
         <NewYearButtonDecoration />
       </Button>
       <Button
-        className="section-toolbar-btn orders-header-toolbar-btn orders-header-create-btn"
+        className="section-toolbar-btn orders-header-toolbar-btn orders-header-create-btn appearance-button-anchor"
         onClick={() => {
           openCreateRoomEditor();
         }}
       >
         Новое помещение
+        <NewYearButtonDecoration color="gold" />
       </Button>
       <Button
-        className="section-toolbar-btn orders-header-toolbar-btn orders-header-create-btn"
+        className="section-toolbar-btn orders-header-toolbar-btn orders-header-create-btn appearance-button-anchor"
         onClick={() => {
           openCreateItemEditor();
         }}
       >
         Новое изделие
+        <NewYearButtonDecoration color="blue" />
       </Button>
     </div>,
     headerPrimaryActionsTarget,
