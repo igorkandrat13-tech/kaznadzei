@@ -2985,6 +2985,57 @@ router.put('/orders/:id', requireManagerAccess(), (req, res) => {
   }
 });
 
+router.patch('/orders/:id/items', requireManagerAccess(), (req, res) => {
+  try {
+    const { items, removedItemIds = [] } = req.body || {};
+    if (!Array.isArray(items) || !Array.isArray(removedItemIds)) {
+      fail('Передайте списки изменённых и удалённых изделий.');
+    }
+    if (removedItemIds.some((itemId) => typeof itemId !== 'string' || !itemId.trim() || itemId.length > 80)) {
+      fail('Некорректный идентификатор удаляемого изделия.');
+    }
+    const itemIds = new Set(removedItemIds.map((itemId) => itemId.trim()));
+    const removedIds = [...itemIds];
+    const changes = items.map((item) => {
+      const validated = sanitizeOrderItemInput(item || {}, { partial: true });
+      const itemId = validated.itemId || '';
+      const newItemId = String(item?.newItemId || '').trim();
+      if (itemId ? newItemId : !/^room-item-[0-9a-f]{32}$/.test(newItemId)) {
+        fail('Некорректный идентификатор изделия.');
+      }
+      if (!itemId && !validated.room && !validated.roomNumber) fail('Укажите помещение или его номер.');
+      if ((!itemId || validated.name !== undefined) && !validated.name) fail('Укажите наименование изделия.');
+      if ((!itemId || validated.quantity !== undefined) && !validated.quantity) fail('Укажите количество изделий.');
+      const key = itemId || newItemId;
+      if (itemIds.has(key)) fail('Изделие передано несколько раз.');
+      itemIds.add(key);
+      const fields = {};
+      for (const field of ['room', 'roomNumber', 'name', 'quantity', 'material', 'deliveryDate', 'notes']) {
+        if (validated[field] !== undefined) fields[field] = validated[field] ?? '';
+      }
+      return { itemId, newItemId, ...fields };
+    });
+
+    const result = OrderStore.updateRoomItems(req.params.id, changes, removedIds);
+    if (!result) return res.status(404).json({ message: 'Заказ не найден.' });
+    const { order, changed } = result;
+    if (changed) {
+      addActivityLog({
+        action: 'order.update',
+        entityType: 'order',
+        entityId: order._id,
+        entityName: OrderStore.getOrderPrimaryName(order) || '',
+        actor: getRequestActor(req),
+        message: 'Помещения или изделия заказа обновлены.',
+        details: { orderNumber: order.orderNumber || '', changedFields: ['items'] },
+      });
+    }
+    res.json(order);
+  } catch (error) {
+    res.status(error.status || 400).json({ message: error.message });
+  }
+});
+
 router.post('/orders/:id/archive', requireManagerAccess(), (req, res) => {
   try {
     const archiveResult = OrderStore.archive(req.params.id, {

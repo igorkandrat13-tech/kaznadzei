@@ -886,6 +886,17 @@ function getDefaultItemNumber(index = 0) {
   return String(index + 1);
 }
 
+function getNextOrderItemNumber(items) {
+  let nextNumber = 1n;
+  for (const item of items) {
+    const itemNumber = String(item.itemNumber || '').trim();
+    if (!/^\d+$/.test(itemNumber)) continue;
+    const number = BigInt(itemNumber);
+    if (number >= nextNumber) nextNumber = number + 1n;
+  }
+  return nextNumber;
+}
+
 function buildOrderItem(source = {}, options = {}) {
   const steps = ProcessStepStore.findAll().slice().sort(compareSteps);
   const hasSourceStages = Array.isArray(source.stages) && source.stages.length > 0;
@@ -1457,16 +1468,14 @@ const OrderStore = {
     if (Array.isArray(updates.items)) {
       const currentItems = Array.isArray(order.items) ? order.items : [];
       order.items = sortOrderItemsByRoomNumber(updates.items.map((item, index) => {
-        const currentItem = currentItems.find(existingItem => existingItem.itemId === String(item?.itemId || '').trim())
-          || currentItems[index]
-          || {};
-        const nextManualStageClears = normalizeManualStageClears(item?.manualStageClears || currentItem?.manualStageClears || {});
+        const itemId = String(item?.itemId || '').trim();
+        const currentItem = itemId ? currentItems.find(existingItem => existingItem.itemId === itemId) : null;
         return buildOrderItem({
           ...currentItem,
           ...item,
           workerAssignments: item?.workerAssignments || currentItem?.workerAssignments || {},
           manualStageMarks: item?.manualStageMarks || currentItem?.manualStageMarks || {},
-          manualStageClears: nextManualStageClears,
+          manualStageClears: item?.manualStageClears || currentItem?.manualStageClears || {},
         }, {
           defaultItemNumber: getDefaultItemNumber(index),
           index,
@@ -1486,6 +1495,55 @@ const OrderStore = {
     ensureOrderShape(order);
     save();
     return order;
+  },
+
+  updateRoomItems(orderId, changes, removedItemIds) {
+    const order = this.findById(orderId);
+    if (!order) return null;
+    if (isOrderArchived(order)) {
+      throw Object.assign(new Error('Заказ уже находится в архиве.'), { status: 409 });
+    }
+
+    const currentItems = new Map(order.items.map((item) => [item.itemId, item]));
+    const editedItems = new Map();
+    const addedItems = [];
+    const removedIds = new Set(removedItemIds);
+    let nextNumber = getNextOrderItemNumber(order.items);
+
+    for (const { itemId, newItemId, ...fields } of changes) {
+      if (itemId) {
+        const currentItem = currentItems.get(itemId);
+        if (!currentItem) {
+          throw Object.assign(new Error('Изделие больше не входит в заказ. Обновите список заказов.'), { status: 409 });
+        }
+        if (Object.entries(fields).some(([key, value]) => currentItem[key] !== value)) {
+          const nextItem = { ...currentItem, ...fields, updatedAt: new Date().toISOString() };
+          if (('room' in fields || 'roomNumber' in fields) && !nextItem.room && !nextItem.roomNumber) {
+            throw Object.assign(new Error('Укажите помещение или его номер.'), { status: 400 });
+          }
+          editedItems.set(itemId, nextItem);
+        }
+      } else if (!currentItems.has(newItemId)) {
+        const itemNumber = String(nextNumber);
+        if (itemNumber.length > 40) {
+          throw Object.assign(new Error('Не удалось назначить следующий номер изделия.'), { status: 409 });
+        }
+        addedItems.push(buildOrderItem({ ...fields, itemId: newItemId, itemNumber }));
+        nextNumber += 1n;
+      }
+    }
+
+    const remainingItems = order.items.filter((item) => !removedIds.has(item.itemId));
+    const changed = Boolean(addedItems.length || editedItems.size || remainingItems.length !== order.items.length);
+    if (changed) {
+      order.items = [
+        ...remainingItems.map((item) => editedItems.get(item.itemId) || item),
+        ...addedItems,
+      ];
+      syncOrderStatus(order);
+      save();
+    }
+    return { order, changed };
   },
 
   addPackageItem(orderId, itemId, packageItem = {}, actor = {}) {

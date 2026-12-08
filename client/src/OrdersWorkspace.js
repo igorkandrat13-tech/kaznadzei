@@ -14,6 +14,7 @@ import {
   getOrderManufacturingMeta,
   getOrderPrimaryName,
   isOrderArchived,
+  sortOrderItemsByNumber,
 } from './orderSelectors';
 import { Button, Modal, ModalHeader, cn } from './ui';
 import useEscapeKey from './useEscapeKey';
@@ -386,55 +387,6 @@ function getMaterialRequestStats(items = [], legacyRequests = '') {
   return { total, completed, pending, items: normalizedItems };
 }
 
-function getUsedItemNumbers(items = []) {
-  return (Array.isArray(items) ? items : [])
-    .map((item) => String(item?.itemNumber || '').trim())
-    .filter(Boolean);
-}
-
-function getNextAvailableItemNumber(usedNumbers = new Set()) {
-  let nextNumber = 1;
-  while (usedNumbers.has(String(nextNumber))) {
-    nextNumber += 1;
-  }
-  const value = String(nextNumber);
-  usedNumbers.add(value);
-  return value;
-}
-
-function assignAutoItemNumbers(items = [], existingItems = []) {
-  const usedNumbers = new Set(getUsedItemNumbers(existingItems));
-  for (const item of items) {
-    if (item?.itemId) {
-      const itemNumber = String(item.itemNumber || '').trim();
-      if (itemNumber) {
-        usedNumbers.add(itemNumber);
-      }
-    }
-  }
-
-  return (Array.isArray(items) ? items : []).map((item) => {
-    const explicitItemNumber = String(item?.itemNumber || '').trim();
-    if (item?.itemId && explicitItemNumber) {
-      return {
-        ...item,
-        itemNumber: explicitItemNumber,
-      };
-    }
-    if (explicitItemNumber && !usedNumbers.has(explicitItemNumber)) {
-      usedNumbers.add(explicitItemNumber);
-      return {
-        ...item,
-        itemNumber: explicitItemNumber,
-      };
-    }
-    return {
-      ...item,
-      itemNumber: getNextAvailableItemNumber(usedNumbers),
-    };
-  });
-}
-
 function formatAttachmentSize(size) {
   const numericSize = Number(size) || 0;
   if (numericSize <= 0) return '';
@@ -578,11 +530,12 @@ const EMPTY_ITEM = {
   notes: '',
 };
 
-function createRoomEditorItem(index = 0) {
+function createRoomEditorItem() {
+  const randomWords = crypto.getRandomValues(new Uint32Array(4));
+  const key = Array.from(randomWords, (word) => word.toString(16).padStart(8, '0')).join('');
   return {
     ...EMPTY_ITEM,
-    itemNumber: '',
-    clientKey: `room-item-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 8)}`,
+    clientKey: `room-item-${key}`,
   };
 }
 
@@ -592,7 +545,7 @@ function createRoomEditorState({
   sourceGroupKey = '',
   room = '',
   roomNumber = '',
-  items = [createRoomEditorItem(0)],
+  items = [createRoomEditorItem()],
 } = {}) {
   return {
     mode,
@@ -601,24 +554,29 @@ function createRoomEditorState({
     room,
     roomNumber,
     items,
+    removedItemIds: [],
+  };
+}
+
+function getRoomEditorItemFields(item, room, roomNumber) {
+  return {
+    room,
+    roomNumber,
+    name: String(item.name || '').trim(),
+    quantity: Number(item.quantity),
+    material: String(item.material || '').trim(),
+    deliveryDate: String(item.deliveryDate || '').trim(),
+    notes: String(item.notes || '').trim(),
   };
 }
 
 function mapItemToRoomEditorItem(item = {}, index = 0) {
+  const fields = getRoomEditorItemFields(item, item.room || '', item.roomNumber || '');
   return {
+    ...fields,
     itemId: item.itemId || '',
     clientKey: item.itemId || `room-item-edit-${index}`,
-    itemNumber: item.itemNumber || '',
-    productNumber: item.productNumber || '',
-    name: item.name || '',
-    quantity: item.quantity || 1,
-    material: item.material || '',
-    deliveryDate: item.deliveryDate || '',
-    packageName: item.packageName || '',
-    packageItems: normalizePackageItems(item.packageItems, item.packageName),
-    materialRequests: item.materialRequests || '',
-    materialRequestItems: normalizeMaterialRequestItems(item.materialRequestItems, item.materialRequests),
-    notes: item.notes || '',
+    originalFields: fields,
   };
 }
 
@@ -702,11 +660,11 @@ function getOrderRoomOptions(order = {}) {
 
 function getRoomEditorItemsForGroup(order = {}, groupKey = '') {
   const targetKey = String(groupKey || '').trim();
-  if (!targetKey) return [createRoomEditorItem(0)];
+  if (!targetKey) return [createRoomEditorItem()];
   const roomItems = (order.items || []).filter((item) => buildRoomGroupKey(item.room, item.roomNumber) === targetKey);
   return roomItems.length > 0
     ? roomItems.map((roomItem, index) => mapItemToRoomEditorItem(roomItem, index))
-    : [createRoomEditorItem(0)];
+    : [createRoomEditorItem()];
 }
 
 function createEditRoomEditorState(order = {}) {
@@ -718,7 +676,7 @@ function createEditRoomEditorState(order = {}) {
     sourceGroupKey: selectedRoom?.key || '',
     room: selectedRoom?.room || '',
     roomNumber: selectedRoom?.roomNumber || '',
-    items: selectedRoom ? getRoomEditorItemsForGroup(order, selectedRoom.key) : [createRoomEditorItem(0)],
+    items: selectedRoom ? getRoomEditorItemsForGroup(order, selectedRoom.key) : [createRoomEditorItem()],
   });
 }
 
@@ -811,7 +769,7 @@ function createEmptyOrderForm() {
 
 function mapOrderToForm(order) {
   const items = Array.isArray(order?.items) && order.items.length > 0
-    ? sortOrderItemsByRoomNumber(order.items).map((item, index) => ({
+    ? sortOrderItemsByNumber(order.items).map((item, index) => ({
         itemId: item.itemId || '',
         clientKey: item.itemId || `edit-item-${index}`,
         itemNumber: item.itemNumber || String(index + 1),
@@ -1204,7 +1162,7 @@ function OrdersWorkspace() {
     const query = search.trim().toLowerCase();
     const sortedOrders = [...activeOrders].sort(compareOrderNumbersAsc);
     return sortedOrders.flatMap(order => {
-      const items = Array.isArray(order.items) && order.items.length > 0 ? sortOrderItemsByRoomNumber(order.items) : [];
+      const items = sortOrderItemsByNumber(Array.isArray(order.items) ? order.items : []);
       const sourceRows = items.length > 0 ? items : [{
         itemId: '',
         itemNumber: '',
@@ -2616,8 +2574,9 @@ function OrdersWorkspace() {
         room: selectedRoom?.room || '',
         roomNumber: selectedRoom?.roomNumber || '',
         items: current.mode === 'edit'
-          ? (selectedRoom && selectedRoomEditorOrder ? getRoomEditorItemsForGroup(selectedRoomEditorOrder, nextGroupKey) : [createRoomEditorItem(0)])
+          ? (selectedRoom && selectedRoomEditorOrder ? getRoomEditorItemsForGroup(selectedRoomEditorOrder, nextGroupKey) : [createRoomEditorItem()])
           : current.items,
+        removedItemIds: [],
       };
     });
   };
@@ -2837,7 +2796,7 @@ function OrdersWorkspace() {
   const addRoomEditorItem = () => {
     setRoomEditor((current) => current ? {
       ...current,
-      items: [...current.items, createRoomEditorItem(current.items.length)],
+      items: [...current.items, createRoomEditorItem()],
     } : current);
   };
 
@@ -2845,9 +2804,11 @@ function OrdersWorkspace() {
     setRoomEditor((current) => {
       if (!current) return current;
       if (current.mode !== 'edit' && current.items.length <= 1) return current;
+      const removedItemId = current.items[index]?.itemId;
       return {
         ...current,
         items: current.items.filter((_, itemIndex) => itemIndex !== index),
+        removedItemIds: removedItemId ? [...current.removedItemIds, removedItemId] : current.removedItemIds,
       };
     });
   };
@@ -2948,29 +2909,21 @@ function OrdersWorkspace() {
       return;
     }
 
-    const preservedItems = roomEditor.mode === 'edit'
-      ? (baseOrder.items || []).filter((item) => buildRoomGroupKey(item.room, item.roomNumber) !== roomEditor.sourceGroupKey)
-      : [...(baseOrder.items || [])];
-    const preparedRoomItems = assignAutoItemNumbers((roomEditor.items || []).map((item) => ({
-      ...item,
-      room: roomValue,
-      roomNumber: roomNumberValue,
-    })), preservedItems);
-    const nextRoomItems = buildOrderItemsPayload(preparedRoomItems);
-    const nextItems = buildOrderItemsPayload([...preservedItems, ...nextRoomItems]);
-
     const payload = {
-      orderNumber: String(baseOrder.orderNumber || '').trim(),
-      customer: String(baseOrder.customer || '').trim(),
-      orderDate: String(baseOrder.orderDate || '').trim(),
-      items: nextItems,
+      items: roomEditor.items.flatMap((item) => {
+        const fields = getRoomEditorItemFields(item, roomValue, roomNumberValue);
+        if (!item.itemId) return [{ newItemId: item.clientKey, ...fields }];
+        const changes = Object.entries(fields).filter(([key, value]) => value !== item.originalFields[key]);
+        return changes.length ? [{ itemId: item.itemId, ...Object.fromEntries(changes) }] : [];
+      }),
+      removedItemIds: roomEditor.removedItemIds,
     };
 
     setRoomEditorSaving(true);
     setError('');
     try {
-      const res = await apiFetch(`/api/orders/${baseOrder._id}`, {
-        method: 'PUT',
+      const res = await apiFetch(`/api/orders/${baseOrder._id}/items`, {
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
@@ -5090,7 +5043,7 @@ function OrdersWorkspace() {
               <div className="modal-title" style={{ fontSize: 16 }}>Изделия заказа</div>
             </div>
 
-            {(Array.isArray(orderPreview.items) && orderPreview.items.length > 0) ? sortOrderItemsByRoomNumber(orderPreview.items).map((item, index) => {
+            {(Array.isArray(orderPreview.items) && orderPreview.items.length > 0) ? sortOrderItemsByNumber(orderPreview.items).map((item, index) => {
               const orderAttachments = getItemAttachments(item, 'order');
               const paintAttachments = getItemAttachments(item, 'paint');
               const packageItems = normalizePackageItems(item.packageItems, item.packageName);

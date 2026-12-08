@@ -1,265 +1,300 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
-REPO_URL="${REPO_URL:-${UPDATE_REPOSITORY_URL:-https://github.com/igorkandrat13-tech/kaznadzei.git}}"
+SERVICE=kaznadzei.service
 BRANCH="${UPDATE_BRANCH:-main}"
-APP_DIR="/opt/kaznadzei"
-SERVICE_NAME="kaznadzei"
-PORT="${PORT:-5000}"
-MIN_DISK_MB_BEFORE_CLEAN="${MIN_DISK_MB_BEFORE_CLEAN:-500}"
-MIN_DISK_MB_AFTER_CLEAN="${MIN_DISK_MB_AFTER_CLEAN:-200}"
-HEALTHZ_URL="${HEALTHZ_URL:-http://127.0.0.1:${PORT}/healthz}"
-REQUIRED_PROJECT_FILES=(
-  "package.json"
-  "server.js"
-  "client/package.json"
-  "server/routes/orderRoutes.js"
-)
+STATE=(.env db.json db.json.bak server/uploads server/data .runtime telegram-logs.json)
 
-ensure_root() {
-  if [[ "$(id -u)" -ne 0 ]]; then
-    echo "Запусти скрипт через sudo:"
-    echo "  sudo bash $(basename "$0")"
-    exit 1
-  fi
+usage() {
+  cat <<'EOF'
+Использование:
+  sudo bash update_kaznadzei_ubuntu.sh <полный SHA коммита>
+  sudo bash update_kaznadzei_ubuntu.sh --recover
+
+Коммит должен быть опубликован в main репозитория origin установленного проекта.
+UPDATE_BRANCH и REPO_URL позволяют указать другую ветку и источник.
+Для местной HTTP-проверки порт берётся из службы. Переопределение: sudo env PORT=5000 bash ...
+Проводите обновление в окно обслуживания с закрытым входящим трафиком к приложению.
+--recover возвращает предыдущую версию после аварийно прерванного обновления.
+EOF
 }
 
-ensure_command() {
-  local command_name="$1"
-  local install_hint="$2"
-  if ! command -v "$command_name" >/dev/null 2>&1; then
-    echo "Ошибка: команда '${command_name}' не найдена."
-    echo "$install_hint"
-    exit 1
-  fi
-}
-
-get_app_user() {
-  if [[ -d "$APP_DIR" ]]; then
-    stat -c '%U' "$APP_DIR"
-    return
-  fi
-
-  if [[ -n "${SUDO_USER:-}" ]]; then
-    echo "$SUDO_USER"
-    return
-  fi
-
-  echo "root"
-}
-
-home_of_user() {
-  local user="$1"
-  getent passwd "$user" 2>/dev/null | awk -F: '{print $6}' || echo "/home/$user"
-}
-
-available_disk_mb() {
-  local target_path="${1:-/}"
-  df -k "$target_path" 2>/dev/null | awk 'NR==2 {printf "%.0f", $4/1024}' || echo 0
-}
-
-cleanup_disk_space() {
-  local user="$1"
-  local user_home
-  user_home="$(home_of_user "$user")"
-
-  echo "  • npm cache clean (user + root)"
-  command -v npm >/dev/null 2>&1 && sudo -u "$user" npm cache clean --force 2>/dev/null || true
-  command -v npm >/dev/null 2>&1 && npm cache clean --force 2>/dev/null || true
-
-  echo "  • apt autoclean / autoremove / clean"
-  command -v apt-get >/dev/null 2>&1 && apt-get -y autoclean 2>/dev/null || true
-  command -v apt-get >/dev/null 2>&1 && apt-get -y autoremove 2>/dev/null || true
-  command -v apt-get >/dev/null 2>&1 && apt-get clean 2>/dev/null || true
-
-  echo "  • journalctl vacuum (2 days)"
-  command -v journalctl >/dev/null 2>&1 && journalctl --vacuum-time=2d 2>/dev/null || true
-
-  echo "  • /tmp/*.bak /tmp/*backup /tmp/*.log"
-  find /tmp -maxdepth 3 -type f \( -name '*.bak' -o -name '*backup*' -o -name '*.log' -o -name '*.tmp' \) -delete 2>/dev/null || true
-
-  if [[ -d "${user_home}/.npm/_logs" ]]; then
-    echo "  • user npm logs (${user_home}/.npm/_logs)"
-    find "${user_home}/.npm/_logs" -type f -mtime +1 -delete 2>/dev/null || true
-  fi
-
-  if [[ -d /root/.npm/_logs ]]; then
-    echo "  • root npm logs"
-    find /root/.npm/_logs -type f -mtime +1 -delete 2>/dev/null || true
-  fi
-
-  if [[ -d "${APP_DIR}/node_modules" ]]; then
-    echo "  • prune node_modules (root + client)"
-    command -v npm >/dev/null 2>&1 && sudo -u "$user" bash -c "cd '${APP_DIR}' && npm prune --production=false 2>/dev/null || true" || true
-  fi
-  if [[ -d "${APP_DIR}/client/node_modules" ]]; then
-    command -v npm >/dev/null 2>&1 && sudo -u "$user" bash -c "cd '${APP_DIR}/client' && npm prune 2>/dev/null || true" || true
-  fi
-
-  echo "  • очистка старых db.json.bak и tmp-файлов приложения"
-  find "${APP_DIR}" -maxdepth 3 -type f -name 'db.json.bak' -delete 2>/dev/null || true
-  find "${APP_DIR}/tmp" -maxdepth 3 -type f -delete 2>/dev/null || true
-
-  sync
-}
-
-ensure_project_files() {
-  local missing=0
-
-  for file_path in "${REQUIRED_PROJECT_FILES[@]}"; do
-    if [[ ! -f "${APP_DIR}/${file_path}" ]]; then
-      echo "Не найден обязательный файл: ${APP_DIR}/${file_path}"
-      missing=1
-    fi
-  done
-
-  if [[ "$missing" -ne 0 ]]; then
-    echo "Ошибка: проект на сервере имеет неполную структуру."
-    echo "Если это новая машина, сначала выполните install_kaznadzei_ubuntu.sh."
-    exit 1
-  fi
-}
-
-prepare_repo() {
-  if [[ ! -d "${APP_DIR}/.git" ]]; then
-    echo "Ошибка: git-репозиторий не найден в ${APP_DIR}."
-    echo "Сначала выполните install_kaznadzei_ubuntu.sh на сервере."
-    exit 1
-  fi
-
-  cd "$APP_DIR"
-  git remote set-url origin "$REPO_URL"
-  git fetch origin --prune
-  git checkout "$BRANCH"
-  git pull --ff-only origin "$BRANCH"
-}
-
-restore_db_backup() {
-  if [[ -f "/tmp/${SERVICE_NAME}-db.json.backup" ]]; then
-    cp "/tmp/${SERVICE_NAME}-db.json.backup" "${APP_DIR}/db.json"
-  fi
-}
-
-verify_node_check() {
-  local user="$1"
-  echo "  • node --check все server/**/*.js"
-  local fails_file
-  fails_file="$(mktemp)"
-  find "${APP_DIR}/server" -type f -name '*.js' -print0 2>/dev/null \
-    | while IFS= read -r -d '' f; do
-        if ! sudo -u "$user" node --check "$f" 2>/dev/null; then
-          echo "$f" >> "$fails_file"
-        fi
-      done
-  if [[ -s "$fails_file" ]]; then
-    echo "ОШИБКА: node --check не прошёл для файлов:"
-    cat "$fails_file"
-    rm -f "$fails_file"
-    echo "Откатываю БД и прерываю обновление (сервис не трогаю)."
-    restore_db_backup
-    exit 1
-  fi
-  rm -f "$fails_file"
-}
-
-verify_healthz() {
-  echo "  • /healthz check (${HEALTHZ_URL})"
-  local ok=0
-  for _ in 1 2 3 4 5 6 7 8; do
-    local http_code
-    http_code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$HEALTHZ_URL" 2>/dev/null || echo 000)"
-    local body
-    body="$(curl -s --max-time 5 "$HEALTHZ_URL" 2>/dev/null || echo '')"
-    if [[ "$http_code" == "200" && "$body" == *'"ok":true'* ]]; then
-      ok=1
-      break
-    fi
-    sleep 2
-  done
-  if [[ "$ok" -ne 1 ]]; then
-    echo "ОШИБКА: /healthz не вернул HTTP 200 {ok:true} за 16 секунд."
-    echo "  journalctl -u ${SERVICE_NAME} -n 80 --no-pager"
-    journalctl -u "$SERVICE_NAME" -n 80 --no-pager 2>/dev/null || true
-    exit 1
-  fi
-  echo "  • /healthz OK (HTTP 200 ok:true)"
-}
-
-echo "============================================"
-echo " Обновление проекта Kaznadzei на Ubuntu"
-echo "============================================"
-
-ensure_root
-ensure_command git "Установите Git и повторите попытку."
-ensure_command node "Установите Node.js и повторите попытку."
-ensure_command npm "Установите npm и повторите попытку."
-
-APP_USER="$(get_app_user)"
-
-if ! id "$APP_USER" >/dev/null 2>&1; then
-  echo "Ошибка: пользователь ${APP_USER} не найден."
+fail() {
+  printf 'Ошибка: %s\n' "$*" >&2
   exit 1
-fi
+}
 
-FREE_BEFORE_MB="$(available_disk_mb "/")"
-echo "[PREFLIGHT] Свободно на диске / : ${FREE_BEFORE_MB} MB"
-if [[ "${FREE_BEFORE_MB}" -lt "${MIN_DISK_MB_BEFORE_CLEAN}" ]]; then
-  echo "[PREFLIGHT] Меньше ${MIN_DISK_MB_BEFORE_CLEAN} MB — запускаю очистку диска..."
-  cleanup_disk_space "$APP_USER"
-  FREE_AFTER_MB="$(available_disk_mb "/")"
-  echo "[PREFLIGHT] После очистки свободно: ${FREE_AFTER_MB} MB"
-  if [[ "${FREE_AFTER_MB}" -lt "${MIN_DISK_MB_AFTER_CLEAN}" ]]; then
-    echo "[PREFLIGHT] ОШИБКА: после очистки меньше ${MIN_DISK_MB_AFTER_CLEAN} MB свободного места."
-    echo "  • df -h /"
-    df -h / || true
-    echo "  • освободите место вручную и повторите."
-    exit 1
+as_builder() {
+  runuser -u "$builder" -- "$@"
+}
+
+live_git() {
+  as_builder git -c "safe.directory=$app" --no-optional-locks -C "$app" "$@"
+}
+
+candidate_git() {
+  as_builder git -C "$candidate" "$@"
+}
+
+check_live_checkout() {
+  local current changes
+  current=$(live_git rev-parse --verify HEAD)
+  [[ "$current" == "$installed_commit" ]] || fail 'Установленная версия изменилась во время сборки.'
+  changes=$(live_git status --porcelain --untracked-files=no -- . "${state_exclusions[@]}")
+  if [[ -n "$changes" ]]; then
+    printf '%s\n' "$changes" >&2
+    fail 'В рабочем каталоге изменены отслеживаемые файлы. Сохраните эти правки перед обновлением.'
   fi
+}
+
+check_space() {
+  local free_kb
+  free_kb=$(df -Pk -- "$deploy_root" | awk 'END { print $4 }')
+  [[ "$free_kb" =~ ^[0-9]+$ ]] || fail 'Не удалось определить свободное место.'
+  (( free_kb >= $1 )) || fail "В $deploy_root нужно не менее $1 КиБ свободного места, доступно $free_kb КиБ."
+}
+
+plan_snapshot() {
+  local path links total_kb
+  local -a paths=() absolute_paths=()
+  [[ -f "$app/.env" && -f "$app/db.json" ]] || fail 'В рабочем каталоге нужны .env и db.json.'
+  [[ -d "$app/server" && ! -L "$app/server" ]] || fail 'Каталог server должен находиться внутри приложения.'
+  for path in "${STATE[@]}"; do
+    if [[ -L "$app/$path" ]]; then
+      fail "Для резервного копирования нужен локальный путь: $app/$path."
+    elif [[ -e "$app/$path" ]]; then
+      paths+=("$path")
+    fi
+  done
+
+  [[ ! -L "$app/files" ]] || fail 'Каталог files должен находиться внутри приложения.'
+  live_git ls-files --others --exclude-standard -z -- files/ > "$job/custom-files"
+  while IFS= read -r -d '' path; do
+    [[ ! -e "$candidate/$path" && ! -L "$candidate/$path" ]] || fail "Конфликт локального файла с новым релизом: $path."
+    paths+=("$path")
+  done < "$job/custom-files"
+
+  for path in "${paths[@]}"; do
+    absolute_paths+=("$app/$path")
+  done
+  links=$(find "${absolute_paths[@]}" -type l -print -quit)
+  [[ -z "$links" ]] || fail "Резервная копия не включила бы содержимое ссылки: $links."
+  total_kb=$(du -skc --apparent-size -- "${absolute_paths[@]}" | awk 'END { print $1 }')
+  check_space "$(( total_kb * 2 + 131072 ))"
+  printf '%s\0' "${paths[@]}" > "$job/snapshot-files"
+}
+
+detect_port() {
+  local pid entry port="${PORT:-}"
+  if [[ -z "$port" ]]; then
+    pid=$(systemctl show --property=MainPID --value "$SERVICE")
+    if [[ "$pid" =~ ^[1-9][0-9]*$ && -r "/proc/$pid/environ" ]]; then
+      while IFS= read -r -d '' entry; do
+        if [[ "$entry" == PORT=* ]]; then
+          port=${entry#PORT=}
+          break
+        fi
+      done < "/proc/$pid/environ"
+    fi
+  fi
+  if [[ -z "$port" ]]; then
+    port=$(node -e 'const fs = require("fs");
+      const match = fs.readFileSync(process.argv[1], "utf8")
+        .match(/^\s*(?:export[ \t]+)?PORT[ \t]*=[ \t]*["\x27]?(\d+)["\x27]?[ \t]*(?:#.*)?$/m);
+      process.stdout.write(match ? match[1] : "5000");' "$app/.env")
+  fi
+  [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) \
+    || fail 'Не удалось определить порт приложения. Укажите PORT при запуске.'
+  printf '%s\n' "$port"
+}
+
+probe() {
+  local base="http://127.0.0.1:$1"
+  systemctl is-active --quiet "$SERVICE" &&
+    curl --noproxy '*' -fsS --max-time 4 "$base/healthz" 2>/dev/null |
+      node -e 'let body = "";
+        process.stdin.on("data", chunk => { body += chunk; });
+        process.stdin.on("end", () => {
+          try { process.exitCode = JSON.parse(body).ok === true ? 0 : 1; }
+          catch { process.exitCode = 1; }
+        });' &&
+    curl --noproxy '*' -fsS --max-time 4 "$base/" 2>/dev/null |
+      cmp -s -- "$app/client/build/index.html" -
+}
+
+wait_until_ready() {
+  local port=$1 attempts=${2:-15} attempt
+  for (( attempt=1; attempt<=attempts; attempt++ )); do
+    if probe "$port"; then
+      return 0
+    fi
+    if (( attempt < attempts )); then sleep 2; fi
+  done
+  return 1
+}
+
+rollback() {
+  local recovery_job=$1
+  printf 'Возвращаю предыдущую версию из %s\n' "$recovery_job" >&2
+  if [[ -d "$recovery_job/previous" ]]; then
+    systemctl stop "$SERVICE" || return 1
+    if [[ -e "$app" ]]; then
+      [[ ! -e "$recovery_job/failed-release" ]] || return 1
+      mv -T -- "$app" "$recovery_job/failed-release" || return 1
+    fi
+    mv -T -- "$recovery_job/previous" "$app" || return 1
+  fi
+  systemctl start "$SERVICE" || return 1
+  wait_until_ready "$(<"$recovery_job/port")" || return 1
+  rm -- "$recovery_job/pending" || return 1
+  printf 'Предыдущая версия запущена. Файлы операции сохранены в %s\n' "$recovery_job" >&2
+}
+
+finish() {
+  local status=$?
+  trap '' HUP INT TERM
+  trap - EXIT
+  if [[ -f "$job/pending" ]]; then
+    if ! rollback "$job"; then
+      printf 'Автоматический откат не завершился. Проверьте журнал службы и запустите скрипт с --recover. Каталог: %s\n' "$job" >&2
+    fi
+    status=1
+  fi
+  rm -rf --one-file-system -- "$candidate" "$npm_cache" || true
+  chmod 0700 -- "$job" || true
+  if (( status != 0 )); then
+    printf 'Обновление не завершилось. Каталог операции: %s\n' "$job" >&2
+  fi
+  exit "$status"
+}
+
+if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then usage; exit 0; fi
+if [[ $# != 1 || ( "$1" != --recover && ! "$1" =~ ^[0-9a-f]{40}$ ) ]]; then usage >&2; exit 2; fi
+[[ "$EUID" == 0 ]] || fail 'Запустите скрипт через sudo.'
+for command_name in systemctl runuser flock mountpoint git node npm curl tar cmp; do
+  command -v "$command_name" >/dev/null || fail "Команда не найдена: $command_name."
+done
+
+work_dir=$(systemctl show --property=WorkingDirectory --value "$SERVICE")
+[[ "$work_dir" == /* && "$work_dir" != / ]] || fail "В $SERVICE не задан каталог приложения."
+app=$(realpath -m -- "$work_dir")
+[[ "$app" == "$work_dir" ]] || fail "WorkingDirectory должен указывать на обычный каталог: $work_dir."
+parent=$(dirname -- "$app")
+read -r parent_uid parent_mode < <(stat -c '%u %a' -- "$parent")
+[[ "$parent_uid" == 0 ]] && (( (8#$parent_mode & 0022) == 0 )) \
+  || fail "Родительский каталог $parent должен принадлежать root и быть недоступен для записи другим пользователям."
+deploy_root="$parent/.$(basename -- "$app")-deploy"
+[[ ! -L "$deploy_root" ]] || fail "Каталог обновлений является символической ссылкой: $deploy_root."
+if [[ -d "$deploy_root" ]]; then
+  read -r deploy_uid deploy_mode < <(stat -c '%u %a' -- "$deploy_root")
+  [[ "$deploy_uid" == 0 ]] && (( (8#$deploy_mode & 0022) == 0 )) \
+    || fail "Каталог обновлений должен принадлежать root: $deploy_root."
+else
+  mkdir -m 0711 -- "$deploy_root"
 fi
+exec 9>"$deploy_root/lock"
+flock -n 9 || fail 'Уже выполняется другое обновление Kaznadzei.'
+cd /
 
-if [[ -f "${APP_DIR}/db.json" ]]; then
-  cp "${APP_DIR}/db.json" "/tmp/${SERVICE_NAME}-db.json.backup"
+shopt -s nullglob
+pending=("$deploy_root"/release.*/pending)
+shopt -u nullglob
+if [[ "$1" == --recover ]]; then
+  if (( ${#pending[@]} == 0 )); then printf 'Незавершённых обновлений нет.\n'; exit 0; fi
+  (( ${#pending[@]} == 1 )) || fail "Найдено несколько незавершённых операций в $deploy_root."
+  recovery_job=${pending[0]%/pending}
+  rollback "$recovery_job" || fail "Не удалось вернуть рабочую службу. Проверьте: journalctl -u $SERVICE."
+  rm -rf --one-file-system -- "$recovery_job/candidate" "$recovery_job/npm-cache"
+  chmod 0700 -- "$recovery_job"
+  exit 0
 fi
+(( ${#pending[@]} == 0 )) || fail 'Найдена незавершённая операция. Запустите скрипт с --recover.'
 
-echo "[1/6] Обновление репозитория..."
-prepare_repo
-ensure_project_files
+revision=$1
+[[ -d "$app/.git" ]] || fail "Установленный Git-репозиторий не найден: $app."
+if mountpoint -q -- "$app"; then fail "Каталог приложения является точкой монтирования: $app."; fi
+[[ "$(stat -c %d -- "$app")" == "$(stat -c %d -- "$deploy_root")" ]] \
+  || fail 'Каталоги приложения и обновления должны располагаться на одной файловой системе.'
+systemctl is-active --quiet "$SERVICE" || fail "Служба $SERVICE должна работать перед обновлением."
 
-echo "[2/6] Проверка прав на каталог проекта..."
-chown -R "$APP_USER":"$APP_USER" "$APP_DIR"
+app_user=$(systemctl show --property=User --value "$SERVICE")
+builder=${app_user:-root}
+if [[ "$(id -u "$builder")" == 0 ]]; then builder=${SUDO_USER:-nobody}; fi
+if [[ "$(id -u "$builder")" == 0 ]]; then builder=nobody; fi
+installed_commit=$(live_git rev-parse --verify HEAD)
+state_exclusions=(':(exclude,top)update_kaznadzei_ubuntu.sh')
+for path in "${STATE[@]}"; do state_exclusions+=(":(exclude,top)$path"); done
+check_live_checkout
 
-echo "[3/6] Установка зависимостей..."
-FREE_NOW_MB="$(available_disk_mb "/")"
-if [[ "${FREE_NOW_MB}" -lt "${MIN_DISK_MB_AFTER_CLEAN}" ]]; then
-  echo "  • перед npm install ещё раз очистка (${FREE_NOW_MB} MB < ${MIN_DISK_MB_AFTER_CLEAN})"
-  cleanup_disk_space "$APP_USER"
+if [[ "$revision" == "$installed_commit" ]]; then
+  printf 'Коммит %s уже установлен.\n' "$revision"
+  exit 0
 fi
-sudo -u "$APP_USER" bash -c "cd '${APP_DIR}' && npm install --no-audit --no-fund"
-cd "${APP_DIR}/client"
-sudo -u "$APP_USER" npm install --no-audit --no-fund
+repo_url=${REPO_URL:-${UPDATE_REPOSITORY_URL:-}}
+if [[ -z "$repo_url" ]]; then repo_url=$(live_git remote get-url origin); fi
+git check-ref-format --branch "$BRANCH" >/dev/null
+check_space 1048576
 
-echo "[4/6] Проверка синтаксиса server-side..."
-verify_node_check "$APP_USER"
+job=$(mktemp -d -- "$deploy_root/release.$(date -u +%Y%m%dT%H%M%SZ).XXXXXXXX")
+candidate="$job/candidate"
+npm_cache="$job/npm-cache"
+trap finish EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+chmod 0711 -- "$job"
+install -d -o "$builder" -m 0755 -- "$candidate" "$npm_cache"
 
-echo "[4.5/6] Сборка клиента..."
-sudo -u "$APP_USER" npm run build
+printf '[1/4] Загружаю и собираю коммит %s в отдельном каталоге.\n' "$revision"
+as_builder env GIT_TERMINAL_PROMPT=0 git clone --single-branch --branch "$BRANCH" -- "$repo_url" "$candidate"
+candidate_git merge-base --is-ancestor "$revision" HEAD || fail "Коммит $revision не найден в ветке $BRANCH."
+candidate_git merge-base --is-ancestor "$installed_commit" "$revision" \
+  || fail 'Выбранный коммит не продолжает историю установленной версии.'
+candidate_git reset --hard "$revision"
+as_builder env npm_config_cache="$npm_cache" npm --prefix "$candidate" ci --include=dev --no-audit --no-fund
+as_builder env npm_config_cache="$npm_cache" npm --prefix "$candidate/client" ci --include=dev --no-audit --no-fund
+as_builder env npm_config_cache="$npm_cache" npm --prefix "$candidate/client" run build
+as_builder node --check "$candidate/server.js"
+[[ -s "$candidate/client/build/index.html" && -d "$candidate/server" && ! -L "$candidate/server" ]] \
+  || fail 'Новый релиз не содержит собранный клиент или серверные файлы.'
 
-restore_db_backup
-chown -R "$APP_USER":"$APP_USER" "$APP_DIR"
+port=$(detect_port)
+wait_until_ready "$port" 2 || fail "Рабочий релиз не прошёл HTTP-проверку на порту $port. Уточните PORT и состояние службы."
+plan_snapshot
+printf '%s\n' "$port" > "$job/port"
+check_live_checkout
 
-echo "[5/6] Перезапуск сервиса..."
-systemctl daemon-reload
-systemctl restart "$SERVICE_NAME"
-systemctl status "$SERVICE_NAME" --no-pager -l || true
+printf '[2/4] Останавливаю службу и сохраняю базу, настройки и вложения.\n'
+: > "$job/pending"
+systemctl stop "$SERVICE"
+check_live_checkout
+plan_snapshot
+node -e 'try {
+    const db = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    if (!db || typeof db !== "object" || Array.isArray(db)) process.exitCode = 1;
+  } catch { process.exitCode = 1; }' "$app/db.json" \
+  || fail 'Файл db.json не прошёл проверку.'
+backup="$job/data.tar"
+tar -C "$app" -cpf "$backup.partial" --null -T "$job/snapshot-files"
+tar -C "$app" -df "$backup.partial"
+mv -T -- "$backup.partial" "$backup"
 
-echo "[6/6] Проверка /healthz..."
-verify_healthz
+# В Git исторически были файлы из uploads. Данные рабочей установки имеют приоритет.
+chmod 0700 -- "$job"
+for path in "${STATE[@]}"; do rm -rf --one-file-system -- "$candidate/$path"; done
+tar -C "$candidate" --no-overwrite-dir -xpf "$backup"
+tar -C "$candidate" -df "$backup"
 
-echo ""
-echo "============================================"
-echo " Обновление завершено"
-echo "============================================"
-echo "Проект:   ${APP_DIR}"
-echo "Сервис:   ${SERVICE_NAME}"
-echo "Свободно: $(available_disk_mb "/") MB"
-echo "Логи:     sudo journalctl -u ${SERVICE_NAME} -f"
+printf '[3/4] Переключаю рабочий каталог и запускаю новую версию.\n'
+mv -T -- "$app" "$job/previous"
+mv -T -- "$candidate" "$app"
+systemctl start "$SERVICE"
+
+printf '[4/4] Проверяю /healthz и страницу приложения.\n'
+if ! wait_until_ready "$port"; then
+  journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
+  fail "Новая версия не прошла HTTP-проверку на порту $port."
+fi
+rm -- "$job/pending"
+printf 'Установлен коммит %s.\nРезервная копия: %s\nПредыдущий релиз: %s/previous\n' "$revision" "$backup" "$job"

@@ -2,6 +2,15 @@ function getOrderItems(order) {
   return Array.isArray(order?.items) ? order.items : [];
 }
 
+function sortOrderItemsByNumber(items = []) {
+  return [...items].sort((left, right) => {
+    const leftNumber = String(left?.itemNumber || '').trim();
+    const rightNumber = String(right?.itemNumber || '').trim();
+    if (!leftNumber || !rightNumber) return Number(!leftNumber) - Number(!rightNumber);
+    return leftNumber.localeCompare(rightNumber, 'ru', { numeric: true, sensitivity: 'base' });
+  });
+}
+
 const ORDER_MANUFACTURING_EXCLUDED_COLUMN_KEYS = new Set([
   'orderNumber',
   'customer',
@@ -356,5 +365,6 @@ export {
   getOrderPrimaryQuantity,
   getOrderStages,
   isOrderArchived,
+  sortOrderItemsByNumber,
 };
 
