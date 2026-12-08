@@ -24,6 +24,8 @@ import { apiFetch, parseJsonSafely } from './api';
 import { canAccessPage, canAccessRole, clearAppAuthSession, getAppAuthMe, getAppAuthRole, getAppAuthToken, setAppAuthSession, subscribeToAppAuth } from './appAuth';
 import { showGlobalError } from './globalErrors';
 import { RoleConfigProvider } from './RoleConfigContext';
+import { AppearanceProvider, useAppearance } from './appearance/AppearanceContext';
+import { AppearanceDecor, AppearanceHeader } from './appearance/AppearanceDecor';
 import './App.css';
 
 const HEADER_LOGO_SRC = `${process.env.PUBLIC_URL || ''}/kaznadzei-header-logo.png`;
@@ -131,6 +133,7 @@ function getAuthRoleLabel(role) {
 }
 
 function AppLayout() {
+    const { appearance } = useAppearance();
     const location = useLocation();
     const routeTelegramMode = location.pathname === '/telegram-app';
     const ordersRoute = location.pathname === '/orders';
@@ -325,11 +328,13 @@ function AppLayout() {
 
     return (
         <>
+            <AppearanceDecor appearance={appearance} />
             {!telegramMode && (
                 <div
                     className={`App-header ${mobileMenuOpen ? 'App-header-mobile-open' : ''} ${centeredHeaderLogoRoute ? 'App-header-logo-centered' : ''}`}
                     style={{ '--header-logo-image': `url("${HEADER_LOGO_SRC}")` }}
                 >
+                    <AppearanceHeader theme={appearance.appearanceTheme} />
                     <div className="App-header-main">
                         <div className="App-header-orders-zone">
                             {canAccessOrders && ordersRoute ? (
@@ -429,7 +434,9 @@ function App() {
         <RoleConfigProvider>
             <Router>
                 <AppErrorBoundary>
-                    <AppLayout />
+                    <AppearanceProvider>
+                        <AppLayout />
+                    </AppearanceProvider>
                 </AppErrorBoundary>
             </Router>
         </RoleConfigProvider>

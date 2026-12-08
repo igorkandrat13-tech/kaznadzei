@@ -17,6 +17,7 @@ import {
   sortOrderItemsByNumber,
 } from './orderSelectors';
 import { Button, Modal, ModalHeader, cn } from './ui';
+import { NewYearButtonDecoration } from './appearance/AppearanceDecor';
 import useEscapeKey from './useEscapeKey';
 
 const FALLBACK_ORDER_PRIMARY_HEADERS = DEFAULT_ORDER_PRIMARY_HEADERS;
@@ -3686,12 +3687,13 @@ function OrdersWorkspace() {
         Заявки
       </Button>
       <Button
-        className="section-toolbar-btn orders-header-toolbar-btn orders-header-create-btn"
+        className="section-toolbar-btn orders-header-toolbar-btn orders-header-create-btn appearance-button-anchor"
         onClick={() => {
           openCreateForm();
         }}
       >
         Новый заказ
+        <NewYearButtonDecoration />
       </Button>
       <Button
         className="section-toolbar-btn orders-header-toolbar-btn orders-header-create-btn"

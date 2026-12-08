@@ -2,6 +2,7 @@ const crypto = require('crypto');
 const { load, save } = require('./store');
 const { getDefaultRoleLabels, getDefaultRoles, normalizeRoleLabels, normalizeRoles } = require('../config/roles');
 const { getDefaultOrderStageLegendConfig, normalizeOrderStageLegendConfig } = require('../config/orderStageLegendConfig');
+const { normalizeAppearance } = require('../config/appearance');
 
 function getDefaultSettings() {
   return {
@@ -33,6 +34,7 @@ function normalizeSettings(source = {}) {
     return ids.map((item) => String(item || '').trim()).filter(Boolean);
   };
   return {
+    ...normalizeAppearance(source),
     publicBaseUrl: source.publicBaseUrl ?? defaults.publicBaseUrl,
     telegramBotToken: source.telegramBotToken ?? defaults.telegramBotToken,
     telegramSupplyBotToken: source.telegramSupplyBotToken ?? defaults.telegramSupplyBotToken,
@@ -62,6 +64,7 @@ function toPublicSettings(source = {}) {
     return ids.map((item) => String(item || '').trim()).filter(Boolean);
   };
   return {
+    ...normalizeAppearance(source),
     publicBaseUrl: source.publicBaseUrl || '',
     telegramBotToken: source.telegramBotToken || '',
     telegramSupplyBotToken: source.telegramSupplyBotToken || '',
@@ -93,6 +96,10 @@ function getPersistedNormalizedSettings(db) {
 }
 
 const SettingsStore = {
+  getAppearance() {
+    return normalizeAppearance(load().settings);
+  },
+
   get() {
     const db = load();
     return toPublicSettings(getPersistedNormalizedSettings(db));

@@ -6,6 +6,10 @@ const { sanitizeSettingsInput } = require('../utils/validators');
 
 const router = express.Router();
 
+router.get('/appearance', (_req, res) => {
+  res.set('Cache-Control', 'no-store').json(SettingsStore.getAppearance());
+});
+
 router.get('/settings', requireAdminAccess(), (req, res) => {
   res.json(SettingsStore.get());
 });

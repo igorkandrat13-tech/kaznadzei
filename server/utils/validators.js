@@ -1,3 +1,5 @@
+const { APPEARANCE_THEMES } = require('../config/appearance');
+
 function fail(message, status = 400) {
   const error = new Error(message);
   error.status = status;
@@ -473,6 +475,14 @@ function sanitizeColorInput(payload, options = {}) {
 function sanitizeSettingsInput(payload, options = {}) {
   const partial = options.partial === true;
   const data = {};
+
+  if (payload.appearanceTheme !== undefined) {
+    if (!APPEARANCE_THEMES.has(payload.appearanceTheme)) fail('Выберите доступное оформление приложения.');
+    data.appearanceTheme = payload.appearanceTheme;
+  }
+  if (payload.appearanceAnimations !== undefined) {
+    data.appearanceAnimations = normalizeBoolean(payload.appearanceAnimations, 'appearanceAnimations');
+  }
 
   if (!partial || payload.publicBaseUrl !== undefined) {
     data.publicBaseUrl = normalizeUrl(payload.publicBaseUrl, 'publicBaseUrl', { required: !partial, allowEmpty: false });

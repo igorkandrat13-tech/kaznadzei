@@ -17,6 +17,7 @@ import {
 import EmployeeModal from './admin/EmployeeModal';
 import StepModal from './admin/StepModal';
 import UpdatesOverview from './admin/UpdatesOverview';
+import AppearanceSettings from './admin/AppearanceSettings';
 import { formatDateTimeDisplay } from './dateTime';
 import { useRoleConfig } from './RoleConfigContext';
 import { buildOrderStageLegendConfig } from './orderStageLegend';
@@ -169,7 +170,7 @@ function Admin() {
       };
     });
   }, [orderStageLegendConfig]);
-  const generalSubTabKeySet = useMemo(() => new Set(['updates', 'bot', 'access']), []);
+  const generalSubTabKeySet = useMemo(() => new Set(['updates', 'bot', 'access', 'appearance']), []);
   const [generalSubTab, setGeneralSubTab] = useState(() => {
     const params = new URLSearchParams(location.search);
     const sub = String(params.get('sub') || '').trim();
@@ -1970,7 +1971,7 @@ function Admin() {
         <SettingsHeader title="⚙️ Настройки — Общие параметры" onBack={() => navigate('/orders')} activeRole={activeRole} onTabChange={handleSettingsTabChange} tabs={[]} />
 
         <div className="card" style={{ marginBottom: 16 }}>
-          <div className="tabs">
+          <div className="tabs appearance-settings-tabs">
             <button className={`tab ${generalSubTab === 'updates' ? 'tab-active' : ''}`} onClick={() => handleGeneralSubTabChange('updates')} type="button">
               🔄 Обновления
             </button>
@@ -1979,6 +1980,9 @@ function Admin() {
             </button>
             <button className={`tab ${generalSubTab === 'access' ? 'tab-active' : ''}`} onClick={() => handleGeneralSubTabChange('access')} type="button">
               🔑 Доступ
+            </button>
+            <button className={`tab ${generalSubTab === 'appearance' ? 'tab-active' : ''}`} onClick={() => handleGeneralSubTabChange('appearance')} type="button">
+              Оформление
             </button>
           </div>
         </div>
@@ -1990,6 +1994,8 @@ function Admin() {
           onChange={handleBackupImport}
           style={{ display: 'none' }}
         />
+
+        {generalSubTab === 'appearance' && <AppearanceSettings />}
 
         {generalSubTab === 'updates' && (
           <UpdatesOverview

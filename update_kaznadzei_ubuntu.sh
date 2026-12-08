@@ -9,10 +9,12 @@ STATE=(.env db.json db.json.bak server/uploads server/data .runtime telegram-log
 usage() {
   cat <<'EOF'
 Использование:
+  sudo bash update_kaznadzei_ubuntu.sh
   sudo bash update_kaznadzei_ubuntu.sh <полный SHA коммита>
   sudo bash update_kaznadzei_ubuntu.sh --recover
 
-Коммит должен быть опубликован в main репозитория origin установленного проекта.
+Без аргументов устанавливается последний опубликованный коммит из main.
+При указании SHA коммит должен входить в историю этой ветки репозитория origin.
 UPDATE_BRANCH и REPO_URL позволяют указать другую ветку и источник.
 Для местной HTTP-проверки порт берётся из службы. Переопределение: sudo env PORT=5000 bash ...
 Проводите обновление в окно обслуживания с закрытым входящим трафиком к приложению.
@@ -165,12 +167,18 @@ finish() {
   chmod 0700 -- "$job" || true
   if (( status != 0 )); then
     printf 'Обновление не завершилось. Каталог операции: %s\n' "$job" >&2
+  else
+    rmdir -- "$job" 2>/dev/null || true
   fi
   exit "$status"
 }
 
-if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then usage; exit 0; fi
-if [[ $# != 1 || ( "$1" != --recover && ! "$1" =~ ^[0-9a-f]{40}$ ) ]]; then usage >&2; exit 2; fi
+request=${1-}
+if [[ "$request" == --help || "$request" == -h ]]; then usage; exit 0; fi
+if (( $# > 1 )) || { (( $# == 1 )) && [[ "$request" != --recover && ! "$request" =~ ^[0-9a-f]{40}$ ]]; }; then
+  usage >&2
+  exit 2
+fi
 [[ "$EUID" == 0 ]] || fail 'Запустите скрипт через sudo.'
 for command_name in systemctl runuser flock mountpoint git node npm curl tar cmp; do
   command -v "$command_name" >/dev/null || fail "Команда не найдена: $command_name."
@@ -200,7 +208,7 @@ cd /
 shopt -s nullglob
 pending=("$deploy_root"/release.*/pending)
 shopt -u nullglob
-if [[ "$1" == --recover ]]; then
+if [[ "$request" == --recover ]]; then
   if (( ${#pending[@]} == 0 )); then printf 'Незавершённых обновлений нет.\n'; exit 0; fi
   (( ${#pending[@]} == 1 )) || fail "Найдено несколько незавершённых операций в $deploy_root."
   recovery_job=${pending[0]%/pending}
@@ -211,7 +219,6 @@ if [[ "$1" == --recover ]]; then
 fi
 (( ${#pending[@]} == 0 )) || fail 'Найдена незавершённая операция. Запустите скрипт с --recover.'
 
-revision=$1
 [[ -d "$app/.git" ]] || fail "Установленный Git-репозиторий не найден: $app."
 if mountpoint -q -- "$app"; then fail "Каталог приложения является точкой монтирования: $app."; fi
 [[ "$(stat -c %d -- "$app")" == "$(stat -c %d -- "$deploy_root")" ]] \
@@ -223,18 +230,18 @@ builder=${app_user:-root}
 if [[ "$(id -u "$builder")" == 0 ]]; then builder=${SUDO_USER:-nobody}; fi
 if [[ "$(id -u "$builder")" == 0 ]]; then builder=nobody; fi
 installed_commit=$(live_git rev-parse --verify HEAD)
-state_exclusions=(':(exclude,top)update_kaznadzei_ubuntu.sh')
+# Старые коммиты содержат диагностические файлы из tmp/, которые удаляются при очистке диска.
+state_exclusions=(':(exclude,top)update_kaznadzei_ubuntu.sh' ':(exclude,top)tmp/')
 for path in "${STATE[@]}"; do state_exclusions+=(":(exclude,top)$path"); done
 check_live_checkout
 
-if [[ "$revision" == "$installed_commit" ]]; then
-  printf 'Коммит %s уже установлен.\n' "$revision"
+if [[ "$request" == "$installed_commit" ]]; then
+  printf 'Коммит %s уже установлен.\n' "$request"
   exit 0
 fi
 repo_url=${REPO_URL:-${UPDATE_REPOSITORY_URL:-}}
 if [[ -z "$repo_url" ]]; then repo_url=$(live_git remote get-url origin); fi
 git check-ref-format --branch "$BRANCH" >/dev/null
-check_space 1048576
 
 job=$(mktemp -d -- "$deploy_root/release.$(date -u +%Y%m%dT%H%M%SZ).XXXXXXXX")
 candidate="$job/candidate"
@@ -246,12 +253,23 @@ trap 'exit 143' TERM
 chmod 0711 -- "$job"
 install -d -o "$builder" -m 0755 -- "$candidate" "$npm_cache"
 
-printf '[1/4] Загружаю и собираю коммит %s в отдельном каталоге.\n' "$revision"
+printf '[1/4] Загружаю ветку %s в отдельный каталог.\n' "$BRANCH"
 as_builder env GIT_TERMINAL_PROMPT=0 git clone --single-branch --branch "$BRANCH" -- "$repo_url" "$candidate"
-candidate_git merge-base --is-ancestor "$revision" HEAD || fail "Коммит $revision не найден в ветке $BRANCH."
+if [[ -z "$request" ]]; then
+  revision=$(candidate_git rev-parse --verify HEAD)
+  if [[ "$revision" == "$installed_commit" ]]; then
+    printf 'Коммит %s уже установлен.\n' "$revision"
+    exit 0
+  fi
+else
+  revision=$request
+  candidate_git merge-base --is-ancestor "$revision" HEAD || fail "Коммит $revision не найден в ветке $BRANCH."
+  candidate_git reset --hard "$revision"
+fi
 candidate_git merge-base --is-ancestor "$installed_commit" "$revision" \
   || fail 'Выбранный коммит не продолжает историю установленной версии.'
-candidate_git reset --hard "$revision"
+check_space 1048576
+printf 'Собираю коммит %s.\n' "$revision"
 as_builder env npm_config_cache="$npm_cache" npm --prefix "$candidate" ci --include=dev --no-audit --no-fund
 as_builder env npm_config_cache="$npm_cache" npm --prefix "$candidate/client" ci --include=dev --no-audit --no-fund
 as_builder env npm_config_cache="$npm_cache" npm --prefix "$candidate/client" run build
