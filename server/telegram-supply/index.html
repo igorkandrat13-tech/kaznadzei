@@ -16,26 +16,18 @@
       <button id="close-app" class="toolbar-button" type="button" hidden>Закрыть</button>
     </header>
     <div class="content" id="content">
-      <section id="list-view" aria-labelledby="list-title">
-        <h1 id="list-title" tabindex="-1">Текущие заявки</h1>
+      <section id="list-view" aria-label="Заявки" tabindex="-1">
+        <div class="segmented" id="list-tabs" role="group" aria-label="Статус заявки" hidden>
+          <button type="button" data-status="open" aria-pressed="true">
+            <span class="tab-count" id="open-count"></span>Список заявок
+          </button>
+          <button type="button" data-status="completed" aria-pressed="false">
+            <span class="tab-count" id="completed-count"></span>Выполненные заявки
+          </button>
+        </div>
         <p id="list-message" class="muted" role="status">Загрузка заявок…</p>
         <button id="retry" class="toolbar-button" type="button" hidden>Повторить</button>
-        <div id="list-controls" hidden>
-          <div class="segmented" role="group" aria-label="Статус заявки">
-            <button type="button" data-status="open" aria-pressed="true">Открытые</button>
-            <button type="button" data-status="completed" aria-pressed="false">Выполненные</button>
-          </div>
-          <div class="filters">
-            <input id="search" type="search" aria-label="Поиск по заявкам" placeholder="Номер или название">
-            <select id="source" aria-label="Источник заявки">
-              <option value="all">Все источники</option>
-              <option value="workshop">Цех</option>
-              <option value="material">Расходники</option>
-              <option value="package">Комплектация</option>
-            </select>
-          </div>
-          <div class="requests" id="requests"></div>
-        </div>
+        <div class="requests" id="requests"></div>
       </section>
       <section id="detail-view" aria-labelledby="detail-title" hidden>
         <div class="kicker" id="detail-kicker"></div>
@@ -48,6 +40,16 @@
           <span aria-hidden="true">Увеличить фото</span>
         </button>
         <dl class="metadata" id="detail-metadata"></dl>
+        <form class="completion-form" id="completion-form" hidden>
+          <label for="completion-comment">Комментарий</label>
+          <textarea id="completion-comment" rows="3" maxlength="1000"></textarea>
+          <button class="complete-button" id="complete-detail" type="submit">Выполнить</button>
+        </form>
+        <div class="completion-note" id="completion-note" hidden>
+          <strong>Комментарий</strong>
+          <p id="saved-comment"></p>
+        </div>
+        <p id="detail-message" class="muted" role="status" hidden></p>
       </section>
     </div>
     <nav class="request-nav" id="request-nav" aria-label="Переход между заявками" hidden>

@@ -2,13 +2,10 @@ const telegram = window.Telegram?.WebApp;
 const nativeBack = telegram?.isVersionAtLeast('6.1') ? telegram.BackButton : null;
 const api = '/api/telegram/supply/mini-app/requests';
 const sources = { workshop: 'Цех', material: 'Расходники', package: 'Комплектация' };
-const plurals = new Intl.PluralRules('ru');
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
 const byId = id => document.getElementById(id);
 const tabs = document.querySelectorAll('[data-status]');
 const scroll = byId('content');
-const search = byId('search');
-const source = byId('source');
 const list = byId('list-view');
 const message = byId('list-message');
 const retry = byId('retry');
@@ -20,13 +17,18 @@ const detailImage = byId('detail-photo');
 const largeImage = byId('large-photo');
 const openPhoto = byId('open-photo');
 const photoMessage = byId('photo-message');
+const completionForm = byId('completion-form');
+const commentInput = byId('completion-comment');
+const completeDetail = byId('complete-detail');
+const detailMessage = byId('detail-message');
+const pendingCompletions = new Set();
 
 let requests = [];
 let status = 'open';
 let visible = [];
 let selectedIndex = -1;
 let listScroll = 0;
-let selectedCard;
+let selectedKey;
 let thumbnailObserver;
 let thumbnails;
 let detailPhoto;
@@ -50,11 +52,13 @@ function resumeViewport() {
   });
 }
 
-async function request(path, signal) {
+async function request(path, options = {}) {
+  const headers = { Authorization: 'tma ' + telegram.initData };
+  if (options.body) headers['Content-Type'] = 'application/json';
   const response = await fetch(path, {
-    headers: { Authorization: 'tma ' + telegram.initData },
+    ...options,
+    headers,
     cache: 'no-store',
-    signal,
   });
   if (!response.ok) {
     const error = await response.json().catch(() => null);
@@ -70,8 +74,9 @@ function node(tag, className, value) {
   return element;
 }
 
-function normalize(value) {
-  return String(value || '').toLocaleLowerCase('ru').replace(/ё/g, 'е').replace(/№\s*/g, '').trim();
+function showMessage(element, text) {
+  element.textContent = text;
+  element.hidden = !text;
 }
 
 function orderLabel(item) {
@@ -99,23 +104,16 @@ function createPhotoScope() {
 
 async function fetchPhoto(item, photo, scope) {
   const url = api + '/' + encodeURIComponent(item.key) + '/photos/' + encodeURIComponent(photo.id);
-  const response = await request(url, scope.signal);
+  const response = await request(url, { signal: scope.signal });
   return scope.add(await response.blob());
 }
 
 function renderList() {
-  const words = normalize(search.value).split(/\s+/).filter(Boolean);
-  visible = requests.filter(item => {
-    if (item.status !== status || (source.value !== 'all' && item.source !== source.value)) return false;
-    const text = normalize([item.title, item.number, item.author, orderLabel(item)].join(' '));
-    return words.every(word => text.includes(word));
-  });
-  const labels = status === 'open'
-    ? { one: 'открытая заявка', few: 'открытые заявки', many: 'открытых заявок' }
-    : { one: 'выполненная заявка', few: 'выполненные заявки', many: 'выполненных заявок' };
-  message.textContent = visible.length
-    ? visible.length + ' ' + (labels[plurals.select(visible.length)] || labels.many)
-    : 'Заявки по этим условиям не найдены.';
+  visible = requests.filter(item => item.status === status);
+  const openCount = requests.filter(item => item.status === 'open').length;
+  byId('open-count').textContent = openCount;
+  byId('completed-count').textContent = requests.length - openCount;
+  showMessage(message, visible.length ? '' : (status === 'open' ? 'Открытых заявок нет.' : 'Выполненных заявок пока нет.'));
   tabs.forEach(tab => tab.setAttribute('aria-pressed', String(status === tab.dataset.status)));
   thumbnailObserver?.disconnect();
   thumbnails?.discard();
@@ -134,8 +132,10 @@ function renderList() {
     }, { root: scroll });
   }
   byId('requests').replaceChildren(...visible.map((item, index) => {
-    const card = node('button', 'request-card');
-    card.type = 'button';
+    const card = node('article', 'request-card');
+    const open = node('button', 'request-open');
+    open.type = 'button';
+    open.dataset.requestKey = item.key;
     const label = node('span', 'request-text');
     const kicker = node('span', 'kicker');
     if (item.number) kicker.append(node('strong', '', '№ ' + item.number));
@@ -143,22 +143,32 @@ function renderList() {
     label.append(kicker, node('span', 'request-name', item.title));
     const meta = orderLabel(item) || item.author;
     if (meta) label.append(node('span', 'request-meta', meta));
-    card.append(label);
     if (item.photos.length && thumbnailObserver) {
       const thumbnail = node('img', 'thumb');
       thumbnail.alt = '';
       thumbnail.dataset.index = index;
-      card.append(thumbnail);
+      open.append(thumbnail);
       thumbnailObserver.observe(thumbnail);
     }
-    const arrow = node('span', 'request-arrow', '›');
-    arrow.setAttribute('aria-hidden', 'true');
-    card.append(arrow);
-    card.addEventListener('click', () => {
+    open.append(label);
+    open.addEventListener('click', () => {
       listScroll = scroll.scrollTop;
-      selectedCard = card;
       showDetail(index);
     });
+    card.append(open);
+    if (item.status === 'open') {
+      const complete = node('button', 'complete-button', 'Выполнить');
+      complete.type = 'button';
+      complete.dataset.completeKey = item.key;
+      complete.disabled = pendingCompletions.has(item.key);
+      complete.setAttribute('aria-label', 'Выполнить заявку «' + item.title + '»');
+      complete.addEventListener('click', () => completeRequest(item, '', complete));
+      card.append(complete);
+    } else {
+      const arrow = node('span', 'request-arrow', '›');
+      arrow.setAttribute('aria-hidden', 'true');
+      open.append(arrow);
+    }
     return card;
   }));
 }
@@ -177,7 +187,8 @@ function showList() {
   detailPhoto?.discard();
   showView(false);
   scroll.scrollTop = listScroll;
-  (selectedCard || byId('list-title')).focus({ preventScroll: true });
+  const selectedCard = Array.from(list.querySelectorAll('.request-open')).find(button => button.dataset.requestKey === selectedKey);
+  (selectedCard || list).focus({ preventScroll: true });
 }
 
 async function showPhoto(item, photo) {
@@ -201,14 +212,19 @@ async function showPhoto(item, photo) {
   }
 }
 
-function showDetail(index) {
+function updateDetailPosition(index) {
+  selectedIndex = index;
+  previous.disabled = index <= 0;
+  next.disabled = index < 0 || index === visible.length - 1;
+  byId('request-position').textContent = (index + 1) + ' из ' + visible.length;
+}
+
+function showDetail(index, notice = '') {
   const item = visible[index];
   if (!item) return;
-  selectedIndex = index;
+  selectedKey = item.key;
   showView(true);
-  previous.disabled = index === 0;
-  next.disabled = index === visible.length - 1;
-  byId('request-position').textContent = (index + 1) + ' из ' + visible.length;
+  updateDetailPosition(index);
   const kicker = byId('detail-kicker');
   const statusLabel = item.status === 'completed' ? 'Выполнена' : 'Открыта';
   kicker.replaceChildren(
@@ -222,15 +238,22 @@ function showDetail(index) {
   byId('detail-description').hidden = !item.description;
   const date = Date.parse(item.createdAt);
   const rows = [
+    ['Заказ', orderLabel(item).replace(/^Заказ /, '')],
     ['Автор', item.author || 'Не указан'],
     ['Создана', Number.isNaN(date) ? 'Дата неизвестна' : dateFormat.format(date)],
-    ['Заказ', orderLabel(item).replace(/^Заказ /, '')],
   ];
   byId('detail-metadata').replaceChildren(...rows.filter(([, value]) => value).map(([name, value]) => {
     const row = node('div');
     row.append(node('dt', '', name), node('dd', '', value));
     return row;
   }));
+  completionForm.hidden = item.status !== 'open';
+  commentInput.value = '';
+  completeDetail.dataset.completeKey = item.key;
+  completeDetail.disabled = pendingCompletions.has(item.key);
+  byId('saved-comment').textContent = item.completionComment || '';
+  byId('completion-note').hidden = item.status !== 'completed' || !item.completionComment;
+  showMessage(detailMessage, notice);
   const photoControls = byId('photo-controls');
   photoControls.hidden = item.photos.length < 2;
   photoControls.replaceChildren(...item.photos.map((photo, photoIndex) => {
@@ -248,6 +271,46 @@ function showDetail(index) {
   title.focus({ preventScroll: true });
 }
 
+async function completeRequest(item, comment, button) {
+  if (item?.status !== 'open' || pendingCompletions.has(item.key)) return;
+  pendingCompletions.add(item.key);
+  button.disabled = true;
+  const ownDetail = () => !detail.hidden && selectedKey === item.key;
+  showMessage(ownDetail() ? detailMessage : message, '');
+  try {
+    const response = await request(api + '/' + encodeURIComponent(item.key) + '/complete', {
+      method: 'PATCH',
+      body: JSON.stringify({ comment }),
+    });
+    const result = await response.json();
+    item.status = result.status;
+    item.completionComment = result.completionComment;
+    const notice = {
+      sent: 'Заявка выполнена. Автору отправлено уведомление.',
+      unavailable: 'Заявка выполнена. Для автора нет доступного чата в Telegram.',
+      failed: 'Заявка выполнена. Telegram не подтвердил отправку уведомления.',
+      unchanged: 'Заявка уже выполнена.',
+    }[result.notification] || 'Заявка выполнена.';
+    const keepCard = ownDetail();
+    if (keepCard) {
+      status = 'completed';
+      listScroll = 0;
+    }
+    renderList();
+    const index = visible.findIndex(request => request.key === selectedKey);
+    if (keepCard) showDetail(index, notice);
+    else if (!detail.hidden) updateDetailPosition(index);
+    else showMessage(message, notice);
+  } catch (error) {
+    showMessage(ownDetail() ? detailMessage : message, error.message || 'Не удалось выполнить заявку.');
+  } finally {
+    pendingCompletions.delete(item.key);
+    document.querySelectorAll('[data-complete-key]').forEach(control => {
+      if (control.dataset.completeKey === item.key) control.disabled = false;
+    });
+  }
+}
+
 function goBack() {
   if (viewer.open) viewer.close();
   else if (!detail.hidden) showList();
@@ -255,11 +318,11 @@ function goBack() {
 
 async function start() {
   if (!telegram?.initData) {
-    message.textContent = 'Откройте «Текущие заявки» в личном чате с ботом снабжения.';
+    showMessage(message, 'Откройте «Текущие заявки» в личном чате с ботом снабжения.');
     return;
   }
   retry.hidden = true;
-  message.textContent = 'Загрузка заявок…';
+  showMessage(message, 'Загрузка заявок…');
   try {
     const response = await request(api);
     const result = await response.json();
@@ -267,12 +330,12 @@ async function start() {
     const key = new URLSearchParams(location.search).get('request');
     const target = requests.find(item => item.key === key);
     if (target) status = target.status;
-    byId('list-controls').hidden = false;
+    byId('list-tabs').hidden = false;
     renderList();
     if (target) showDetail(visible.indexOf(target));
-    else if (key) message.textContent = 'Заявка не найдена. Открыт список доступных заявок.';
+    else if (key) showMessage(message, 'Заявка не найдена. Открыт список доступных заявок.');
   } catch (error) {
-    message.textContent = error.message || 'Не удалось загрузить заявки.';
+    showMessage(message, error.message || 'Не удалось загрузить заявки.');
     retry.hidden = false;
   }
 }
@@ -280,9 +343,12 @@ async function start() {
 tabs.forEach(tab => tab.addEventListener('click', () => {
   status = tab.dataset.status;
   renderList();
+  scroll.scrollTop = 0;
 }));
-search.addEventListener('input', renderList);
-source.addEventListener('change', renderList);
+completionForm.addEventListener('submit', event => {
+  event.preventDefault();
+  completeRequest(visible[selectedIndex], commentInput.value, completeDetail);
+});
 previous.addEventListener('click', () => showDetail(selectedIndex - 1));
 next.addEventListener('click', () => showDetail(selectedIndex + 1));
 retry.addEventListener('click', start);

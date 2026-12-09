@@ -145,8 +145,8 @@ const WorkshopRequestStore = {
       .sort(sortByCreatedAtDesc);
   },
 
-  findById(requestId) {
-    ensureWorkshopRequestNumbers();
+  findById(requestId, { assignMissingNumbers = true } = {}) {
+    if (assignMissingNumbers) ensureWorkshopRequestNumbers();
     const normalizedRequestId = String(requestId || '').trim();
     if (!normalizedRequestId) return null;
     const item = load().workshopRequests.find((entry) => entry._id === normalizedRequestId) || null;

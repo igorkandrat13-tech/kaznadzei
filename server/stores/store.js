@@ -23,6 +23,8 @@ function normalizeDb(source = {}) {
     customerTelegramLogs: Array.isArray(source.customerTelegramLogs) ? source.customerTelegramLogs : [],
     customerTelegramBridgeMessages: Array.isArray(source.customerTelegramBridgeMessages) ? source.customerTelegramBridgeMessages : [],
     workshopRequests: Array.isArray(source.workshopRequests) ? source.workshopRequests : [],
+    supplyCompletionComments: source.supplyCompletionComments && typeof source.supplyCompletionComments === 'object'
+      && !Array.isArray(source.supplyCompletionComments) ? source.supplyCompletionComments : {},
     users: Array.isArray(source.users) ? source.users : [],
     permissionRoles: Array.isArray(source.permissionRoles) ? source.permissionRoles : [],
   };

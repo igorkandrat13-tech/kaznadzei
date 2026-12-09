@@ -126,6 +126,34 @@ function getTelegramReadyEmployeesByRole(role) {
   ));
 }
 
+async function notifySupplyRequestAuthor({ request, authorEmployeeId, authorChatId, completionComment }) {
+  const author = authorEmployeeId
+    ? EmployeeStore.findById(authorEmployeeId)
+    : (authorChatId ? EmployeeStore.findByTelegramUserId(authorChatId, { botKind: 'primary' }) : null);
+  const chatId = String(author?.telegramChatId || '').trim();
+  if (!/^[1-9]\d*$/.test(chatId) || chatId !== String(author.telegramUserId)) return 'unavailable';
+  const bots = getEmployeeTelegramBotTokens(author);
+  if (!bots.length) return 'unavailable';
+  const order = request.orderNumber
+    ? 'Заказ № ' + request.orderNumber + (request.itemNumber ? ' · изделие № ' + request.itemNumber : '')
+    : '';
+  const text = [
+    request.number ? 'Ваша заявка № ' + request.number + ' выполнена.' : 'Ваша заявка выполнена.',
+    String(request.title || '').slice(0, 500),
+    order,
+    completionComment && 'Комментарий: ' + completionComment,
+  ].filter(Boolean).join('\n');
+  for (const { token } of bots) {
+    try {
+      await sendMessage(token, chatId, text, {}, { timeoutMs: 5000 });
+      return 'sent';
+    } catch (error) {
+      if (!/forbidden|chat not found/i.test(error.message || '')) return 'failed';
+    }
+  }
+  return 'failed';
+}
+
 function getTelegramReadyEmployeesByIds(employeeIds = []) {
   const normalizedIds = new Set(
     (Array.isArray(employeeIds) ? employeeIds : [])
@@ -370,6 +398,7 @@ module.exports = {
   notifyMaterialRequestWatchers,
   notifyOrderCreated,
   notifyStageWatchers,
+  notifySupplyRequestAuthor,
   notifySupplyWorkshopRequestCompleted,
   notifySupplyWorkshopRequestReopened,
   notifySupplyItemRequestCompleted,

@@ -2,6 +2,7 @@ const EmployeeStore = require('../stores/employeeStore');
 const OrderStore = require('../stores/orderStore');
 const SettingsStore = require('../stores/settingsStore');
 const { WorkshopRequestStore } = require('../stores/workshopRequestStore');
+const { load, save } = require('../stores/store');
 
 const SUPPLY_MINI_APP_PATH = '/telegram-supply';
 
@@ -36,8 +37,8 @@ function supplyRequestKey(source, ...ids) {
   return [source, ...ids].map(id => encodeURIComponent(id)).join(':');
 }
 
-function getSupplyRequests() {
-  const workshop = WorkshopRequestStore.findAll({ assignMissingNumbers: false }).map(request => ({
+function workshopRequest(request) {
+  return {
     key: supplyRequestKey('workshop', request._id),
     source: 'workshop',
     number: request.requestNumber,
@@ -45,34 +46,98 @@ function getSupplyRequests() {
     status: request.status,
     author: request.employeeName,
     createdAt: request.createdAt,
+    completedAt: request.resolvedAt,
     attachments: request.attachments,
-  }));
-  const orderRequests = OrderStore.getSupplyRequestEntries().filter(({ entry }) => entry?.name).map(context => {
-    const { entry, kind, orderId, orderNumber, itemNumber, itemId, orderCreatedAt } = context;
-    const title = kind === 'material' ? OrderStore.getMaterialRequestItemDisplayName(entry) : entry.name;
-    return {
-      key: supplyRequestKey(kind, orderId, itemId, entry.id || entry.packageItemId),
-      source: kind,
-      number: Number(entry.requestNumber) || 0,
-      title,
-      description: entry.comment !== title ? entry.comment : '',
-      status: entry.isCompleted ? 'completed' : 'open',
-      author: entry.createdBy?.employeeName,
-      createdAt: entry.createdAt || orderCreatedAt,
-      orderNumber,
-      itemNumber,
-      attachments: Array.isArray(entry.attachments) ? entry.attachments : [],
-    };
-  });
-  return [...workshop, ...orderRequests].filter(request => request.key).sort((left, right) => (
+  };
+}
+
+function orderRequest({ entry, kind, orderId, orderNumber, itemNumber, itemId, orderCreatedAt }) {
+  const title = kind === 'material' ? OrderStore.getMaterialRequestItemDisplayName(entry) : entry.name;
+  return {
+    key: supplyRequestKey(kind, orderId, itemId, entry.id || entry.packageItemId),
+    source: kind,
+    number: Number(entry.requestNumber) || 0,
+    title,
+    description: entry.comment !== title ? entry.comment : '',
+    status: entry.isCompleted ? 'completed' : 'open',
+    author: entry.createdBy?.employeeName,
+    createdAt: entry.createdAt || orderCreatedAt,
+    completedAt: entry.completedAt,
+    orderNumber,
+    itemNumber,
+    attachments: Array.isArray(entry.attachments) ? entry.attachments : [],
+  };
+}
+
+function getCompletionComment(request) {
+  const comment = load().supplyCompletionComments[request.key];
+  return request.status === 'completed' && comment?.completedAt === request.completedAt ? comment?.text || '' : '';
+}
+
+function getSupplyRequests() {
+  const workshop = WorkshopRequestStore.findAll({ assignMissingNumbers: false }).map(workshopRequest);
+  const orderRequests = OrderStore.getSupplyRequestEntries().filter(({ entry }) => entry?.name).map(orderRequest);
+  return [...workshop, ...orderRequests].filter(request => request.key).map(request => ({
+    ...request,
+    completionComment: getCompletionComment(request),
+  })).sort((left, right) => (
     (Date.parse(right.createdAt) || 0) - (Date.parse(left.createdAt) || 0)
     || right.number - left.number
   ));
 }
 
+function completeSupplyRequest(key, actor, comment) {
+  let parts;
+  try {
+    parts = key.split(':').map(decodeURIComponent);
+  } catch {
+    return null;
+  }
+  const [kind, orderOrRequestId, itemId, entryId] = parts;
+  if (supplyRequestKey(kind, ...parts.slice(1)) !== key) return null;
+  let request;
+  let authorEmployeeId;
+  let authorChatId;
+  if (kind === 'workshop' && parts.length === 2) {
+    const existing = WorkshopRequestStore.findById(orderOrRequestId, { assignMissingNumbers: false });
+    if (!existing) return null;
+    if (existing.status === 'completed') {
+      return { changed: false, completionComment: getCompletionComment(workshopRequest(existing)) };
+    }
+    request = workshopRequest(WorkshopRequestStore.updateStatus(orderOrRequestId, 'completed', actor));
+    authorEmployeeId = existing.employeeId;
+    authorChatId = existing.telegramChatId;
+  } else if ((kind === 'material' || kind === 'package') && parts.length === 4) {
+    const context = OrderStore.getSupplyRequestEntries().find(row => (
+      row.kind === kind && row.orderId === orderOrRequestId && row.itemId === itemId
+      && row.entry?.name && (row.entry.id || row.entry.packageItemId) === entryId
+    ));
+    if (!context) return null;
+    if (context.entry.isCompleted) {
+      return { changed: false, completionComment: getCompletionComment(orderRequest(context)) };
+    }
+    const update = kind === 'material' ? OrderStore.toggleMaterialRequestItem : OrderStore.togglePackageItem;
+    const order = update(orderOrRequestId, itemId, entryId, actor, { completeOnly: true });
+    const field = kind === 'material' ? 'materialRequestItems' : 'packageItems';
+    const entry = OrderStore.getOrderItem(order, itemId)?.[field]?.find(item => item.id === entryId);
+    if (!entry?.isCompleted) return null;
+    request = orderRequest({ ...context, entry });
+    authorEmployeeId = context.entry.createdBy?.employeeId;
+  } else {
+    return null;
+  }
+
+  const comments = load().supplyCompletionComments;
+  if (comment) comments[key] = { completedAt: request.completedAt, text: comment };
+  else delete comments[key];
+  save();
+  return { changed: true, request, completionComment: comment, authorEmployeeId, authorChatId };
+}
+
 module.exports = {
   SUPPLY_MINI_APP_PATH,
   canOpenSupplyMiniApp,
+  completeSupplyRequest,
   getSupplyMiniAppToken,
   getSupplyMiniAppUrl,
   getSupplyRequests,

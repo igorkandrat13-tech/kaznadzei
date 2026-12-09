@@ -737,15 +737,45 @@ function deleteStoredAttachmentFile(attachment = {}) {
   fs.unlinkSync(absolutePath);
 }
 
-function sanitizeOrderItemsPayload(payload) {
+function preserveRequestMetadata(items, previousItems = [], author) {
+  const previousById = new Map(previousItems.map(item => [item.id, item]));
+  return items.map(item => {
+    const previous = previousById.get(item.id);
+    if (!previous) return author ? { ...item, createdBy: author } : item;
+    return {
+      ...item,
+      requestNumber: previous.requestNumber,
+      createdAt: previous.createdAt,
+      createdBy: previous.createdBy,
+      ...(item.isCompleted && previous.isCompleted ? {
+        completedAt: previous.completedAt,
+        completedBy: previous.completedBy,
+      } : {}),
+    };
+  });
+}
+
+function sanitizeOrderItemsPayload(payload, req, previousItems = []) {
   if (payload === undefined) return undefined;
   if (!Array.isArray(payload)) {
     fail('Список изделий должен быть массивом.');
   }
-  return payload.map((item, index) => ({
-    ...sanitizeOrderItemInput(item || {}),
-    itemNumber: String(item?.itemNumber || index + 1).trim() || String(index + 1),
-  }));
+  const author = req.auth?.employeeId ? {
+    employeeId: req.auth.employeeId,
+    employeeName: req.auth.employeeName || req.auth.name || '',
+    role: req.auth.employeeRole || req.auth.role || '',
+  } : null;
+  const previousById = new Map(previousItems.map(item => [item.itemId, item]));
+  return payload.map((item, index) => {
+    const validated = sanitizeOrderItemInput(item || {});
+    const previous = previousById.get(validated.itemId);
+    return {
+      ...validated,
+      itemNumber: String(item?.itemNumber || index + 1).trim() || String(index + 1),
+      packageItems: preserveRequestMetadata(validated.packageItems, previous?.packageItems, author),
+      materialRequestItems: preserveRequestMetadata(validated.materialRequestItems, previous?.materialRequestItems, author),
+    };
+  });
 }
 
 function diffAddedItemsByName(prevItems = [], nextItems = []) {
@@ -2834,7 +2864,7 @@ router.post('/orders', requireManagerAccess(), async (req, res) => {
       startDate,
       endDate,
     } = sanitizeOrderInput(req.body || {});
-    const items = sanitizeOrderItemsPayload(req.body?.items) || [];
+    const items = sanitizeOrderItemsPayload(req.body?.items, req) || [];
     const order = OrderStore.create({
       orderNumber,
       customer,
@@ -2935,9 +2965,9 @@ router.post('/orders/:id/telegram-topic/ensure', requireManagerAccess(), async (
 router.put('/orders/:id', requireManagerAccess(), (req, res) => {
   try {
     const updates = sanitizeOrderInput(req.body || {}, { partial: true });
-    const items = sanitizeOrderItemsPayload(req.body?.items);
     const previousOrder = OrderStore.findById(req.params.id);
     if (!previousOrder) return res.status(404).json({ message: 'Order not found' });
+    const items = sanitizeOrderItemsPayload(req.body?.items, req, previousOrder.items);
     const previousItems = { items: previousOrder.items };
     const previousCustomerId = String(previousOrder.customerId || '').trim();
     const nextOrder = OrderStore.update(req.params.id, {

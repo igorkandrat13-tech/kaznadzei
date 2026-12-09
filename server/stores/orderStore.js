@@ -1597,7 +1597,7 @@ const OrderStore = {
     return order;
   },
 
-  togglePackageItem(orderId, itemId, packageItemId, actor = {}) {
+  togglePackageItem(orderId, itemId, packageItemId, actor = {}, { completeOnly = false } = {}) {
     const db = load();
     ensureOrders(db);
     const order = db.orders.find((currentOrder) => currentOrder._id === orderId);
@@ -1620,8 +1620,8 @@ const OrderStore = {
     const now = new Date().toISOString();
 
     const nextPackageItems = currentPackageItems.map((packageItem) => {
-      if (packageItem.id !== normalizedPackageItemId) return packageItem;
-      const nextCompleted = !Boolean(packageItem.isCompleted);
+      if (packageItem.id !== normalizedPackageItemId || (completeOnly && packageItem.isCompleted)) return packageItem;
+      const nextCompleted = !packageItem.isCompleted;
       const currentNumber = normalizeMaterialRequestNumber(packageItem.requestNumber || 0);
       const nextNumber = currentNumber > 0 ? currentNumber : takeNextMaterialRequestNumber();
       return {
@@ -1631,7 +1631,7 @@ const OrderStore = {
         completedAt: nextCompleted ? (String(packageItem.completedAt || now).trim() || now) : null,
         completedBy: nextCompleted ? (packageItem.completedBy || normalizedActor) : null,
         createdAt: String(packageItem.createdAt || now).trim(),
-        createdBy: packageItem.createdBy || normalizedActor,
+        createdBy: completeOnly ? packageItem.createdBy : (packageItem.createdBy || normalizedActor),
       };
     });
 
@@ -1827,7 +1827,7 @@ const OrderStore = {
       .find((attachment) => attachment.attachmentId === normalizedAttachmentId) || false;
   },
 
-  toggleMaterialRequestItem(orderId, itemId, materialRequestItemId, actor = {}) {
+  toggleMaterialRequestItem(orderId, itemId, materialRequestItemId, actor = {}, { completeOnly = false } = {}) {
     const db = load();
     ensureOrders(db);
     const order = db.orders.find((currentOrder) => currentOrder._id === orderId);
@@ -1850,8 +1850,8 @@ const OrderStore = {
     const now = new Date().toISOString();
 
     const nextMaterialRequestItems = currentMaterialRequestItems.map((requestItem) => {
-      if (requestItem.id !== normalizedMaterialRequestItemId) return requestItem;
-      const nextCompleted = !Boolean(requestItem.isCompleted);
+      if (requestItem.id !== normalizedMaterialRequestItemId || (completeOnly && requestItem.isCompleted)) return requestItem;
+      const nextCompleted = !requestItem.isCompleted;
       const currentNumber = normalizeMaterialRequestNumber(requestItem.requestNumber || 0);
       const nextNumber = currentNumber > 0 ? currentNumber : takeNextMaterialRequestNumber();
       return {
@@ -1861,7 +1861,7 @@ const OrderStore = {
         completedAt: nextCompleted ? (String(requestItem.completedAt || now).trim() || now) : null,
         completedBy: nextCompleted ? (requestItem.completedBy || normalizedActor) : null,
         createdAt: String(requestItem.createdAt || now).trim(),
-        createdBy: requestItem.createdBy || normalizedActor,
+        createdBy: completeOnly ? requestItem.createdBy : (requestItem.createdBy || normalizedActor),
       };
     });
 

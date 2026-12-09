@@ -63,6 +63,10 @@ function normalizeDate(value, fieldName, options = {}) {
   }
 
   const normalized = value.trim();
+  if (options.allowTimestamp && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(normalized)
+      && !Number.isNaN(Date.parse(normalized))) {
+    return normalized;
+  }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
     fail(`Поле "${fieldName}" должно быть в формате YYYY-MM-DD.`);
   }
@@ -376,7 +380,7 @@ function sanitizeOrderItemInput(payload, options = {}) {
           id: normalizeString(item.id, `packageItems[${index}].id`, { maxLength: 80 }),
           name: normalizeString(item.name, `packageItems[${index}].name`, { required: true, maxLength: 160 }),
           isCompleted: item.isCompleted === undefined ? false : normalizeBoolean(item.isCompleted, `packageItems[${index}].isCompleted`),
-          completedAt: item.completedAt === undefined ? null : normalizeDate(item.completedAt, `packageItems[${index}].completedAt`, { allowUndefined: true }),
+          completedAt: item.completedAt === undefined ? null : normalizeDate(item.completedAt, `packageItems[${index}].completedAt`, { allowTimestamp: true }),
         };
       });
     }
@@ -398,7 +402,7 @@ function sanitizeOrderItemInput(payload, options = {}) {
           kind: normalizeString(item.kind, `materialRequestItems[${index}].kind`, { maxLength: 20 }),
           comment: normalizeString(item.comment, `materialRequestItems[${index}].comment`, { maxLength: 1000 }),
           isCompleted: item.isCompleted === undefined ? false : normalizeBoolean(item.isCompleted, `materialRequestItems[${index}].isCompleted`),
-          completedAt: item.completedAt === undefined ? null : normalizeDate(item.completedAt, `materialRequestItems[${index}].completedAt`, { allowUndefined: true }),
+          completedAt: item.completedAt === undefined ? null : normalizeDate(item.completedAt, `materialRequestItems[${index}].completedAt`, { allowTimestamp: true }),
           attachments: Array.isArray(item.attachments)
             ? item.attachments.map((attachment, attachmentIndex) => sanitizeOrderAttachmentInput(
               attachment,

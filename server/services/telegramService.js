@@ -2,7 +2,7 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 
-function telegramRequest(token, method, payload) {
+function telegramRequest(token, method, payload, { timeoutMs } = {}) {
   return new Promise((resolve, reject) => {
     const body = payload ? JSON.stringify(payload) : null;
     const req = https.request({
@@ -32,6 +32,7 @@ function telegramRequest(token, method, payload) {
     });
 
     req.on('error', reject);
+    if (timeoutMs) req.setTimeout(timeoutMs, () => req.destroy(new Error('Telegram API timeout')));
     if (body) {
       req.write(body);
     }
@@ -289,12 +290,12 @@ async function setWebhook(token, url) {
   });
 }
 
-async function sendMessage(token, chatId, text, extra = {}) {
+async function sendMessage(token, chatId, text, extra = {}, options) {
   return telegramRequest(token, 'sendMessage', {
     chat_id: chatId,
     text,
     ...extra,
-  });
+  }, options);
 }
 
 async function sendPhoto(token, chatId, photoUrlOrFileId, extra = {}) {

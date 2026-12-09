@@ -4,10 +4,13 @@ const path = require('path');
 const EmployeeStore = require('../stores/employeeStore');
 const SettingsStore = require('../stores/settingsStore');
 const { getTelegramWebAppUser } = require('../services/telegramWebAppAuth');
+const { notifySupplyRequestAuthor } = require('../services/orderNotifications');
+const { addActivityLog } = require('../services/activityLog');
 const { WORKSHOP_REQUEST_ATTACHMENTS_ROOT } = require('../services/workshopRequestAttachments');
 const {
   SUPPLY_MINI_APP_PATH,
   canOpenSupplyMiniApp,
+  completeSupplyRequest,
   getSupplyMiniAppToken,
   getSupplyRequests,
 } = require('../services/supplyMiniApp');
@@ -60,6 +63,7 @@ function requireSupplyEmployee(req, res, next) {
   if (!canOpenSupplyMiniApp(employee, user.id, settings)) {
     return res.status(403).json({ message: 'Доступ есть у получателей заявок, привязанных к боту снабжения.' });
   }
+  req.supplyEmployee = employee;
   return next();
 }
 
@@ -88,6 +92,37 @@ router.get(apiPath + '/requests', requireSupplyEmployee, (req, res) => {
     })),
   }));
   return res.json({ items });
+});
+
+router.patch(apiPath + '/requests/:key/complete', requireSupplyEmployee, async (req, res, next) => {
+  const rawComment = req.body?.comment ?? '';
+  if (typeof rawComment !== 'string' || rawComment.length > 1000) {
+    return res.status(400).json({ message: 'Комментарий должен содержать не более 1000 символов.' });
+  }
+  const employee = req.supplyEmployee;
+  try {
+    const result = completeSupplyRequest(req.params.key, {
+      employeeId: employee._id,
+      employeeName: employee.fullName,
+      role: employee.role,
+    }, rawComment.trim());
+    if (!result) return res.status(404).json({ message: 'Заявка не найдена.' });
+    let notification = 'unchanged';
+    if (result.changed) {
+      addActivityLog({
+        action: 'supply-request.complete',
+        entityType: 'supplyRequest',
+        entityId: result.request.key,
+        entityName: result.request.title,
+        actor: { type: 'telegram', role: employee.role, name: employee.fullName },
+        message: 'Заявка выполнена в Mini App снабжения.',
+      });
+      notification = await notifySupplyRequestAuthor(result);
+    }
+    return res.json({ status: 'completed', completionComment: result.completionComment, notification });
+  } catch (error) {
+    return next(error);
+  }
 });
 
 router.get(apiPath + '/requests/:key/photos/:photoId', requireSupplyEmployee, (req, res, next) => {
