@@ -5,7 +5,6 @@ const sources = { workshop: 'Цех', material: 'Расходники', package:
 const plurals = new Intl.PluralRules('ru');
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
 const byId = id => document.getElementById(id);
-const app = document.querySelector('.app');
 const tabs = document.querySelectorAll('[data-status]');
 const scroll = byId('content');
 const search = byId('search');
@@ -31,27 +30,23 @@ let selectedCard;
 let thumbnailObserver;
 let thumbnails;
 let detailPhoto;
-let resumeFrame;
-
-function syncViewport({ isStateStable = true } = {}) {
-  if (!isStateStable || document.hidden || telegram.isActive === false) return;
-  const height = telegram.viewportStableHeight;
-  if (Number.isFinite(height) && height > 0) {
-    app.style.setProperty('--supply-viewport-height', height + 'px');
-  } else {
-    app.style.removeProperty('--supply-viewport-height');
-  }
-}
+let expandFrame;
+let expandRetry;
 
 function resumeViewport() {
+  cancelAnimationFrame(expandFrame);
+  clearTimeout(expandRetry);
   if (document.hidden || telegram.isActive === false) return;
-  syncViewport();
-  cancelAnimationFrame(resumeFrame);
-  // Give the resumed WebView a paint even when its size has not changed.
-  app.classList.add('app-resuming');
-  resumeFrame = requestAnimationFrame(() => {
-    syncViewport();
-    resumeFrame = requestAnimationFrame(() => app.classList.remove('app-resuming'));
+  expandFrame = requestAnimationFrame(() => {
+    if (document.hidden || telegram.isActive === false) return;
+    telegram.expand();
+    // The host can ignore the first request while restoring its sheet.
+    expandRetry = setTimeout(() => {
+      if (document.hidden || telegram.isActive === false) return;
+      if (telegram.isExpanded === false || window.innerHeight < 160 || telegram.viewportHeight < 160) {
+        telegram.expand();
+      }
+    }, 350);
   });
 }
 
@@ -303,11 +298,9 @@ if (telegram?.initData) {
   byId('close-app').hidden = false;
   nativeBack?.onClick(goBack);
   nativeBack?.hide();
-  telegram.onEvent('viewportChanged', syncViewport);
   telegram.onEvent('activated', resumeViewport);
   document.addEventListener('visibilitychange', resumeViewport);
   window.addEventListener('focus', resumeViewport);
-  syncViewport();
   telegram.ready();
   telegram.expand();
 }
