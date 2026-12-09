@@ -18,6 +18,9 @@ usage() {
 UPDATE_BRANCH и REPO_URL позволяют указать другую ветку и источник.
 Для местной HTTP-проверки порт берётся из службы. Переопределение: sudo env PORT=5000 bash ...
 Проводите обновление в окно обслуживания с закрытым входящим трафиком к приложению.
+При нехватке места скрипт убирает остатки подготовки старых релизов. Для службы,
+запускающей server.js напрямую, также освобождает место от зависимостей сборки клиента.
+Резервные архивы, предыдущие релизы и незавершённые операции сохраняются.
 --recover возвращает предыдущую версию после аварийно прерванного обновления.
 EOF
 }
@@ -50,11 +53,81 @@ check_live_checkout() {
   fi
 }
 
-check_space() {
+free_space_kb() {
   local free_kb
   free_kb=$(df -Pk -- "$deploy_root" | awk 'END { print $4 }')
   [[ "$free_kb" =~ ^[0-9]+$ ]] || fail 'Не удалось определить свободное место.'
-  (( free_kb >= $1 )) || fail "В $deploy_root нужно не менее $1 КиБ свободного места, доступно $free_kb КиБ."
+  printf '%s\n' "$free_kb"
+}
+
+remove_build_directory() (
+  local target=$1 directory leaf mounts mount
+  [[ -d "$target" && ! -L "$target" ]] || return 0
+  directory=${target%/*}
+  leaf="./${target##*/}"
+  cd -P -- "$directory" || return 0
+  [[ "$(pwd -P)" == "$directory" && -d "$leaf" && ! -L "$leaf" ]] || return 0
+  [[ "$(stat -c %d -- "$leaf")" == "$deploy_device" ]] || return 0
+  mounts=$(findmnt --all --raw --noheadings --output TARGET) || return 0
+  while IFS= read -r mount; do
+    printf -v mount '%b' "$mount"
+    [[ "$mount" != "$target" && "$mount" != "$target/"* ]] || return 0
+    if [[ "$target" == "$mount/"* ]] &&
+       [[ "$mount" == "$deploy_root" || "$mount" == "$deploy_root/"* || "$mount" == "$app" || "$mount" == "$app/"* ]]; then
+      return 0
+    fi
+  done <<< "$mounts"
+
+  if rm -rf --one-file-system -- "$leaf"; then
+    printf '[место] Удалён каталог сборки %s\n' "$target"
+  else
+    printf '[место] Не удалось полностью очистить %s\n' "$target" >&2
+  fi
+)
+
+reclaim_space() {
+  local required_kb=$1 release name uid mode free_kb exec_start
+  local -a built_releases=()
+  for release in "$deploy_root"/release.*; do
+    name=${release##*/}
+    [[ "$name" =~ ^release\.[0-9]{8}T[0-9]{6}Z\.[[:alnum:]]{8}$ ]] || continue
+    [[ "$release" != "${job:-}" && -d "$release" && ! -L "$release" ]] || continue
+    [[ ! -e "$release/pending" && ! -L "$release/pending" ]] || continue
+    read -r uid mode < <(stat -c '%u %a' -- "$release") || continue
+    [[ "$uid" == 0 ]] && (( (8#$mode & 0022) == 0 )) || continue
+    remove_build_directory "$release/candidate"
+    remove_build_directory "$release/npm-cache"
+    rmdir -- "$release" 2>/dev/null || true
+    built_releases+=("$release/failed-release" "$release/previous")
+    free_kb=$(free_space_kb)
+    if (( free_kb >= required_kb )); then return 0; fi
+  done
+
+  exec_start=$(systemctl show --property=ExecStart --value "$SERVICE")
+  # Служба Node раздаёт client/build. Другие команды запуска могут использовать client/node_modules.
+  if [[ "$exec_start" == *'argv[]=/usr/bin/node server.js ;'* ||
+        "$exec_start" == *"argv[]=/usr/bin/node $app/server.js ;"* ]]; then
+    for release in "${built_releases[@]}" "$app"; do
+      [[ -s "$release/client/build/index.html" && -f "$release/client/package-lock.json" ]] || continue
+      remove_build_directory "$release/client/node_modules"
+      free_kb=$(free_space_kb)
+      if (( free_kb >= required_kb )); then return 0; fi
+    done
+  fi
+  return 0
+}
+
+check_space() {
+  local required_kb=$1 stage=$2 free_kb
+  free_kb=$(free_space_kb)
+  printf '[место] %s: доступно %s КиБ, нужно %s КиБ.\n' "$stage" "$free_kb" "$required_kb"
+  if (( free_kb < required_kb )) && [[ -z ${job:-} || ( ! -e "$job/pending" && ! -L "$job/pending" ) ]]; then
+    reclaim_space "$required_kb"
+    free_kb=$(free_space_kb)
+    printf '[место] После очистки доступно %s КиБ.\n' "$free_kb"
+  fi
+  (( free_kb >= required_kb )) ||
+    fail "В $deploy_root нужно не менее $required_kb КиБ свободного места ($stage), доступно $free_kb КиБ."
 }
 
 plan_snapshot() {
@@ -83,7 +156,7 @@ plan_snapshot() {
   links=$(find "${absolute_paths[@]}" -type l -print -quit)
   [[ -z "$links" ]] || fail "Резервная копия не включила бы содержимое ссылки: $links."
   total_kb=$(du -skc --apparent-size -- "${absolute_paths[@]}" | awk 'END { print $1 }')
-  check_space "$(( total_kb * 2 + 131072 ))"
+  check_space "$(( total_kb * 2 + 131072 ))" 'копирование базы и вложений'
   printf '%s\0' "${paths[@]}" > "$job/snapshot-files"
 }
 
@@ -180,7 +253,7 @@ if (( $# > 1 )) || { (( $# == 1 )) && [[ "$request" != --recover && ! "$request"
   exit 2
 fi
 [[ "$EUID" == 0 ]] || fail 'Запустите скрипт через sudo.'
-for command_name in systemctl runuser flock mountpoint git node npm curl tar cmp; do
+for command_name in systemctl runuser flock mountpoint findmnt git node npm curl tar cmp; do
   command -v "$command_name" >/dev/null || fail "Команда не найдена: $command_name."
 done
 
@@ -221,7 +294,8 @@ fi
 
 [[ -d "$app/.git" ]] || fail "Установленный Git-репозиторий не найден: $app."
 if mountpoint -q -- "$app"; then fail "Каталог приложения является точкой монтирования: $app."; fi
-[[ "$(stat -c %d -- "$app")" == "$(stat -c %d -- "$deploy_root")" ]] \
+deploy_device=$(stat -c %d -- "$deploy_root")
+[[ "$(stat -c %d -- "$app")" == "$deploy_device" ]] \
   || fail 'Каталоги приложения и обновления должны располагаться на одной файловой системе.'
 systemctl is-active --quiet "$SERVICE" || fail "Служба $SERVICE должна работать перед обновлением."
 
@@ -243,6 +317,7 @@ repo_url=${REPO_URL:-${UPDATE_REPOSITORY_URL:-}}
 if [[ -z "$repo_url" ]]; then repo_url=$(live_git remote get-url origin); fi
 git check-ref-format --branch "$BRANCH" >/dev/null
 
+check_space 65536 'загрузка исходников'
 job=$(mktemp -d -- "$deploy_root/release.$(date -u +%Y%m%dT%H%M%SZ).XXXXXXXX")
 candidate="$job/candidate"
 npm_cache="$job/npm-cache"
@@ -268,7 +343,9 @@ else
 fi
 candidate_git merge-base --is-ancestor "$installed_commit" "$revision" \
   || fail 'Выбранный коммит не продолжает историю установленной версии.'
-check_space 1048576
+check_space 1048576 'сборка'
+[[ -d "$candidate/client" && ! -L "$candidate/client" ]] \
+  || fail 'Каталог client должен находиться внутри нового релиза.'
 printf 'Собираю коммит %s.\n' "$revision"
 as_builder env npm_config_cache="$npm_cache" npm --prefix "$candidate" ci --include=dev --no-audit --no-fund
 as_builder env npm_config_cache="$npm_cache" npm --prefix "$candidate/client" ci --include=dev --no-audit --no-fund
@@ -276,6 +353,9 @@ as_builder env npm_config_cache="$npm_cache" npm --prefix "$candidate/client" ru
 as_builder node --check "$candidate/server.js"
 [[ -s "$candidate/client/build/index.html" && -d "$candidate/server" && ! -L "$candidate/server" ]] \
   || fail 'Новый релиз не содержит собранный клиент или серверные файлы.'
+
+# Служба запускает server.js, который раздаёт клиент из client/build.
+as_builder rm -rf --one-file-system -- "$candidate/client/node_modules" "$npm_cache"
 
 port=$(detect_port)
 wait_until_ready "$port" 2 || fail "Рабочий релиз не прошёл HTTP-проверку на порту $port. Уточните PORT и состояние службы."
