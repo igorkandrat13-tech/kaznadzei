@@ -209,6 +209,27 @@ wait_until_ready() {
   return 1
 }
 
+probe_supply_app() {
+  local base="http://127.0.0.1:$1" directory="$app/server/telegram-supply"
+  local html expected asset digest legacy_url asset_url
+  [[ -f "$directory/index.html" ]] || return 0
+  expected=$(<"$directory/index.html")
+  html=$(curl --noproxy '*' -fsS --max-time 4 "$base/telegram-supply") || return 1
+  for asset in mini-app.css mini-app.js; do
+    digest=$(sha256sum -- "$directory/$asset") || return 1
+    legacy_url="/telegram-supply/$asset"
+    asset_url="/telegram-supply/assets/${digest:0:16}/$asset"
+    if [[ "$html" == *"\"$asset_url\""* ]]; then
+      expected=${expected//"$legacy_url"/"$asset_url"}
+    else
+      asset_url=$legacy_url
+    fi
+    curl --noproxy '*' -fsS --max-time 4 "$base$asset_url" |
+      cmp -s -- "$directory/$asset" - || return 1
+  done
+  [[ "$html" == "$expected" ]]
+}
+
 rollback() {
   local recovery_job=$1
   printf 'Возвращаю предыдущую версию из %s\n' "$recovery_job" >&2
@@ -253,7 +274,7 @@ if (( $# > 1 )) || { (( $# == 1 )) && [[ "$request" != --recover && ! "$request"
   exit 2
 fi
 [[ "$EUID" == 0 ]] || fail 'Запустите скрипт через sudo.'
-for command_name in systemctl runuser flock mountpoint findmnt git node npm curl tar cmp; do
+for command_name in systemctl runuser flock mountpoint findmnt git node npm curl tar cmp sha256sum; do
   command -v "$command_name" >/dev/null || fail "Команда не найдена: $command_name."
 done
 
@@ -393,6 +414,9 @@ printf '[4/4] Проверяю /healthz и страницу приложения
 if ! wait_until_ready "$port"; then
   journalctl -u "$SERVICE" -n 30 --no-pager >&2 || true
   fail "Новая версия не прошла HTTP-проверку на порту $port."
+fi
+if ! probe_supply_app "$port"; then
+  fail 'Сервер отдаёт страницу или файлы Mini App снабжения, которые не соответствуют новому релизу.'
 fi
 rm -- "$job/pending"
 printf 'Установлен коммит %s.\nРезервная копия: %s\nПредыдущий релиз: %s/previous\n' "$revision" "$backup" "$job"
