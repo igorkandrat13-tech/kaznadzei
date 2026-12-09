@@ -45,6 +45,7 @@ function collectOrderItemMaterialEntries(db) {
     const items = Array.isArray(order?.items) ? order.items : [];
     const orderCreatedAt = String(order?.createdAt || order?.updatedAt || '').trim();
     items.forEach((item, itemIndex) => {
+      const itemNumber = String(item?.itemNumber || item?.orderItemNumber || itemIndex + 1).trim();
       const packageItems = Array.isArray(item?.packageItems) ? item.packageItems : [];
       packageItems.forEach((entry, entryIndex) => {
         entries.push({
@@ -53,6 +54,7 @@ function collectOrderItemMaterialEntries(db) {
           orderCreatedAt,
           orderNumber: String(order?.orderNumber || '').trim(),
           itemId: String(item?.itemId || item?._id || `${order?._id || ''}-item-${itemIndex}`).trim(),
+          itemNumber,
           itemIndex,
           entryIndex,
           entry,
@@ -66,6 +68,7 @@ function collectOrderItemMaterialEntries(db) {
           orderCreatedAt,
           orderNumber: String(order?.orderNumber || '').trim(),
           itemId: String(item?.itemId || item?._id || `${order?._id || ''}-item-${itemIndex}`).trim(),
+          itemNumber,
           itemIndex,
           entryIndex,
           entry,
@@ -1269,6 +1272,10 @@ function syncOrderStatus(order) {
 }
 
 const OrderStore = {
+  getSupplyRequestEntries() {
+    return collectOrderItemMaterialEntries(load());
+  },
+
   findAll() {
     const db = load();
     ensureOrders(db);
@@ -2332,6 +2339,7 @@ const OrderStore = {
   calculateOverallStatus,
   calculateItemOverallStatus,
   getOrderComments,
+  getMaterialRequestItemDisplayName,
   getOrderItem,
   getOrderOverallStatus,
   getOrderPrimaryItem,

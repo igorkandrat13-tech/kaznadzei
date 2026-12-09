@@ -264,6 +264,7 @@ const authRoutes = require('./server/routes/authRoutes');
 const adminToolsRoutes = require('./server/routes/adminToolsRoutes');
 const roleRoutes = require('./server/routes/roleRoutes');
 const workshopRequestRoutes = require('./server/routes/workshopRequestRoutes');
+const supplyMiniAppRoutes = require('./server/routes/supplyMiniAppRoutes');
 const userRoutes = require('./server/routes/userRoutes');
 const permissionRoleRoutes = require('./server/routes/permissionRoleRoutes');
 app.use('/api', authRoutes);
@@ -281,6 +282,7 @@ app.use('/api', customerRoutes);
 app.use('/api', telegramRoutes);
 app.use('/api', workshopRequestRoutes);
 app.use('/api', adminToolsRoutes);
+app.use(supplyMiniAppRoutes);
 
 function resolveClientBuildPath() {
   const candidates = [

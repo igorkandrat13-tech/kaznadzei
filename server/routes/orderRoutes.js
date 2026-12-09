@@ -25,6 +25,7 @@ const {
   notifySupplyItemRequestCompleted,
   notifySupplyItemRequestReopened,
 } = require('../services/orderNotifications');
+const { supplyRequestKey } = require('../services/supplyMiniApp');
 
 function shortFullName(fullName = '') {
   const raw = String(fullName || '').trim();
@@ -1576,7 +1577,7 @@ router.post('/orders/:id/telegram-package-items', (req, res) => {
 
     const updatedOrder = OrderStore.addPackageItem(req.params.id, context.itemId, {
       name: itemName,
-    });
+    }, { employeeId: employee._id, employeeName: employee.fullName, role: employee.role });
     if (updatedOrder === null) {
       return res.status(404).json({ message: 'Заказ не найден.' });
     }
@@ -1615,7 +1616,9 @@ router.post('/orders/:id/telegram-package-items', (req, res) => {
       'Новая заявка:',
       `${itemName}`,
       `Сотрудник: ${shortFullName(employee.fullName)}`,
-    ].join('\n')).catch(() => {});
+    ].join('\n'), {
+      supplyRequestKey: supplyRequestKey('package', updatedOrder._id, updatedItem.itemId, updatedItem.packageItems.at(-1)?.id),
+    }).catch(() => {});
 
     res.status(201).json({
       ok: true,
@@ -1764,7 +1767,7 @@ router.post('/orders/:id/telegram-material-request-items', (req, res) => {
 
     const updatedOrder = OrderStore.addMaterialRequestItem(req.params.id, context.itemId, {
       name: itemName,
-    });
+    }, { employeeId: employee._id, employeeName: employee.fullName, role: employee.role });
     if (updatedOrder === null) {
       return res.status(404).json({ message: 'Заказ не найден.' });
     }
@@ -1811,7 +1814,9 @@ router.post('/orders/:id/telegram-material-request-items', (req, res) => {
       'Новая заявка:',
       `${itemName}`,
       `Сотрудник: ${shortFullName(employee.fullName)}`,
-    ].join('\n')).catch(() => {});
+    ].join('\n'), {
+      supplyRequestKey: supplyRequestKey('material', updatedOrder._id, updatedItem.itemId, updatedItem.materialRequestItems.at(-1)?.id),
+    }).catch(() => {});
 
     res.status(201).json({
       ok: true,
@@ -1901,7 +1906,7 @@ router.post('/orders/:id/telegram-material-request-photo-items', (req, res) => {
         kind: 'photo',
         name: String(req.body?.name || '').trim() || getFileNameWithoutExtension(normalizedFileName) || 'Фото',
         attachments: [attachment],
-      });
+      }, { employeeId: employee._id, employeeName: employee.fullName, role: employee.role });
       if (updatedOrder === null) {
         deleteStoredAttachmentFile({ relativePath });
         return res.status(404).json({ message: 'Заказ не найден.' });
@@ -1954,6 +1959,7 @@ router.post('/orders/:id/telegram-material-request-photo-items', (req, res) => {
           `Сотрудник: ${shortFullName(employee.fullName)}`,
         ].join('\n'),
         {
+          supplyRequestKey: supplyRequestKey('material', updatedOrder._id, updatedItem.itemId, createdPhotoItem?.id),
           attachments: (Array.isArray(createdPhotoItem?.attachments) ? createdPhotoItem.attachments : []).map((itemAttachment) => ({
             relativePath: String(itemAttachment.relativePath || '').trim(),
             resolver: resolveOrderAttachmentAbsolutePath,
@@ -2151,12 +2157,15 @@ router.patch('/orders/:id/material-request-items/:materialRequestItemId/toggle',
     if (updatedTarget) {
       const nextCompleted = Boolean(updatedTarget.isCompleted);
       const nextReopened = previousCompleted === true && nextCompleted === false;
+      const requestKey = supplyRequestKey('material', orderId, itemId, materialRequestItemId);
       if (nextCompleted) {
         notifySupplyItemRequestCompleted(updatedTarget, {
+          supplyRequestKey: requestKey,
           executorName: String(toggleActor.employeeName || '').trim(),
         }).catch(() => {});
       } else if (nextReopened) {
         notifySupplyItemRequestReopened(updatedTarget, {
+          supplyRequestKey: requestKey,
           executorName: String(toggleActor.employeeName || '').trim(),
         }).catch(() => {});
       } else {
@@ -2242,12 +2251,15 @@ router.patch('/orders/:id/package-items/:packageItemId/toggle', requireManagerAc
     if (updatedTarget) {
       const nextCompleted = Boolean(updatedTarget.isCompleted);
       const nextReopened = previousCompleted === true && nextCompleted === false;
+      const requestKey = supplyRequestKey('package', orderId, itemId, packageItemId);
       if (nextCompleted) {
         notifySupplyItemRequestCompleted(updatedTarget, {
+          supplyRequestKey: requestKey,
           executorName: String(toggleActor.employeeName || '').trim(),
         }).catch(() => {});
       } else if (nextReopened) {
         notifySupplyItemRequestReopened(updatedTarget, {
+          supplyRequestKey: requestKey,
           executorName: String(toggleActor.employeeName || '').trim(),
         }).catch(() => {});
       } else {
@@ -2926,6 +2938,7 @@ router.put('/orders/:id', requireManagerAccess(), (req, res) => {
     const items = sanitizeOrderItemsPayload(req.body?.items);
     const previousOrder = OrderStore.findById(req.params.id);
     if (!previousOrder) return res.status(404).json({ message: 'Order not found' });
+    const previousItems = { items: previousOrder.items };
     const previousCustomerId = String(previousOrder.customerId || '').trim();
     const nextOrder = OrderStore.update(req.params.id, {
       ...updates,
@@ -2962,8 +2975,8 @@ router.put('/orders/:id', requireManagerAccess(), (req, res) => {
       );
     }
 
+    const addedDiff = items ? diffOrderItemsAddedMaterialData(previousItems, nextOrder) : [];
     if (!notifyText && items) {
-      const addedDiff = diffOrderItemsAddedMaterialData(previousOrder, nextOrder);
       notifyText = buildMaterialRequestWatchersManagerUpdateText(nextOrder, addedDiff);
       if (!notifyText && hasMaterialRequestChangesBetweenOrders(previousOrder, nextOrder)) {
         notifyText = [
@@ -2976,7 +2989,13 @@ router.put('/orders/:id', requireManagerAccess(), (req, res) => {
     }
 
     if (notifyText) {
-      notifyMaterialRequestWatchers(notifyText).catch(() => {});
+      const requestKeys = addedDiff.flatMap(change => [
+        ...change.addedPackage.map(entry => supplyRequestKey('package', nextOrder._id, change.itemId, entry.id)),
+        ...change.addedMaterial.map(entry => supplyRequestKey('material', nextOrder._id, change.itemId, entry.id)),
+      ]);
+      notifyMaterialRequestWatchers(notifyText, {
+        supplyRequestKey: requestKeys.length === 1 ? requestKeys[0] : '',
+      }).catch(() => {});
     }
 
     res.json(nextOrder);

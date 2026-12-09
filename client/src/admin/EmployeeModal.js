@@ -131,6 +131,8 @@ function EmployeeModal({
   const lastSeenLabel = formatDateRu(sessionStatus?.telegramLastSeenAt) || '';
   const authorizedLabel = formatDateRu(sessionStatus?.telegramAuthorizedAt) || '';
   const webAppUrl = lastRefreshResult?.employeeWebAppUrl || '';
+  const isSupplyMenu = lastMenuButtonCheck?.botKind === 'supply';
+  const menuReady = isSupplyMenu ? lastMenuButtonCheck.urlsMatch : lastMenuButtonCheck?.hasEmployeeToken;
   const refreshButtonVariant = (sessionStatus?.statusLevel === 'expired' || sessionStatus?.statusLevel === 'soon')
     ? 'success'
     : 'primary';
@@ -492,16 +494,18 @@ function EmployeeModal({
               {lastMenuButtonCheck && (
                 <div style={{
                   marginTop: 10,
-                  background: lastMenuButtonCheck.hasEmployeeToken ? '#eefbf2' : '#fff8e5',
-                  border: `1px solid ${lastMenuButtonCheck.hasEmployeeToken ? '#c9ecd5' : '#f3e0a3'}`,
+                  background: menuReady ? '#eefbf2' : '#fff8e5',
+                  border: `1px solid ${menuReady ? '#c9ecd5' : '#f3e0a3'}`,
                   borderRadius: 8,
                   padding: 12,
                   fontSize: 12.5,
                   lineHeight: 1.55,
                 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                    <div style={{ fontWeight: 700, color: lastMenuButtonCheck.hasEmployeeToken ? '#2d7a4a' : '#8a6a11' }}>
-                    {lastMenuButtonCheck.hasEmployeeToken ? '✅ Menu Button настроен (с токеном)' : lastMenuButtonCheck.type === 'web_app' ? '🟡 Menu Button web_app (но токен отсутствует в URL!)' : lastMenuButtonCheck.type === 'default' ? '🔴 Menu Button по умолчанию (не web_app!)' : lastMenuButtonCheck.hasChatId ? '⚪ Menu Button: нет настроен' : '⚪ Сотрудник не связан с Telegram'}
+                    <div style={{ fontWeight: 700, color: menuReady ? '#2d7a4a' : '#8a6a11' }}>
+                    {isSupplyMenu
+                      ? (menuReady ? 'Меню «Текущие заявки» настроено' : 'Меню «Текущие заявки» не настроено')
+                      : (lastMenuButtonCheck.hasEmployeeToken ? '✅ Menu Button настроен (с токеном)' : lastMenuButtonCheck.type === 'web_app' ? '🟡 Menu Button web_app (но токен отсутствует в URL!)' : lastMenuButtonCheck.type === 'default' ? '🔴 Menu Button по умолчанию (не web_app!)' : lastMenuButtonCheck.hasChatId ? '⚪ Menu Button: нет настроен' : '⚪ Сотрудник не связан с Telegram')}
                     </div>
                     <Button variant="secondary" onClick={() => copyLink(JSON.stringify(lastMenuButtonCheck, null, 2))}>
                       📋 JSON
@@ -514,9 +518,9 @@ function EmployeeModal({
                     <div>
                       <strong>Chat ID:</strong> {lastMenuButtonCheck.chatId || '—'}
                     </div>
-                    <div>
+                    {!isSupplyMenu && <div>
                       <strong>Токен в URL:</strong> {lastMenuButtonCheck.hasEmployeeToken ? '✅ Есть' : '❌ Нет'}
-                    </div>
+                    </div>}
                   </div>
                   {lastMenuButtonCheck.urlPreview && (
                     <div style={{ marginTop: 6, fontFamily: 'monospace', fontSize: 11, background: '#fff', border: '1px solid #d9dfeb', borderRadius: 6, padding: '6px 8px', wordBreak: 'break-all', color: '#1f3046' }}>

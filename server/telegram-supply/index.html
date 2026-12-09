@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Снабжение Kaznadzei</title>
+  <link rel="stylesheet" href="/telegram-supply/mini-app.css">
+  <script defer src="https://telegram.org/js/telegram-web-app.js?65"></script>
+  <script defer src="/telegram-supply/mini-app.js"></script>
+</head>
+<body>
+  <main class="app">
+    <header class="toolbar">
+      <span id="app-label">Снабжение</span>
+      <button id="fallback-back" class="toolbar-button" type="button" hidden>‹ К списку</button>
+      <button id="close-app" class="toolbar-button" type="button" hidden>Закрыть</button>
+    </header>
+    <div class="content" id="content">
+      <section id="list-view" aria-labelledby="list-title">
+        <h1 id="list-title" tabindex="-1">Текущие заявки</h1>
+        <p id="list-message" class="muted" role="status">Загрузка заявок…</p>
+        <button id="retry" class="toolbar-button" type="button" hidden>Повторить</button>
+        <div id="list-controls" hidden>
+          <div class="segmented" role="group" aria-label="Статус заявки">
+            <button type="button" data-status="open" aria-pressed="true">Открытые</button>
+            <button type="button" data-status="completed" aria-pressed="false">Выполненные</button>
+          </div>
+          <div class="filters">
+            <input id="search" type="search" aria-label="Поиск по заявкам" placeholder="Номер или название">
+            <select id="source" aria-label="Источник заявки">
+              <option value="all">Все источники</option>
+              <option value="workshop">Цех</option>
+              <option value="material">Расходники</option>
+              <option value="package">Комплектация</option>
+            </select>
+          </div>
+          <div class="requests" id="requests"></div>
+        </div>
+      </section>
+      <section id="detail-view" aria-labelledby="detail-title" hidden>
+        <div class="kicker" id="detail-kicker"></div>
+        <h1 id="detail-title" tabindex="-1"></h1>
+        <p id="detail-description" class="muted"></p>
+        <div class="photo-controls" id="photo-controls" hidden></div>
+        <p id="photo-message" class="muted" role="status" hidden></p>
+        <button id="open-photo" class="photo" type="button" aria-label="Увеличить фото заявки" hidden>
+          <img id="detail-photo" alt="">
+          <span aria-hidden="true">Увеличить фото</span>
+        </button>
+        <dl class="metadata" id="detail-metadata"></dl>
+      </section>
+    </div>
+    <nav class="request-nav" id="request-nav" aria-label="Переход между заявками" hidden>
+      <button type="button" id="prev-request"><span aria-hidden="true">‹</span> Предыдущая</button>
+      <span id="request-position" role="status"></span>
+      <button type="button" id="next-request">Следующая <span aria-hidden="true">›</span></button>
+    </nav>
+  </main>
+  <dialog id="photo-viewer" aria-labelledby="photo-title">
+    <header class="toolbar">
+      <span id="photo-title">Фото заявки</span>
+      <button id="close-photo" class="toolbar-button" type="button">Закрыть</button>
+    </header>
+    <img id="large-photo" alt="">
+  </dialog>
+</body>
+</html>

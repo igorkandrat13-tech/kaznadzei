@@ -137,8 +137,8 @@ function normalizeWorkshopRequestItem(item = {}) {
 }
 
 const WorkshopRequestStore = {
-  findAll() {
-    ensureWorkshopRequestNumbers();
+  findAll({ assignMissingNumbers = true } = {}) {
+    if (assignMissingNumbers) ensureWorkshopRequestNumbers();
     return load().workshopRequests
       .slice()
       .map((item) => normalizeWorkshopRequestItem(item))

@@ -56,6 +56,7 @@ const {
 const { getRoleDefinitions, getRoleLabel } = require('../config/roles');
 
 const { normalizeEmployeeBotKinds, employeeHasBotKind } = require('../stores/employeeStore');
+const { canOpenSupplyMiniApp, getSupplyMiniAppUrl, supplyRequestKey } = require('../services/supplyMiniApp');
 
 const router = express.Router();
 const EMPLOYEE_QR_SCANNER_BUTTON_TEXT = 'Сканер QR';
@@ -357,8 +358,14 @@ async function syncTelegramMenuButton(token, chatId) {
     return { updated: false, error: 'no_employee_by_chat_id', url: '' };
   }
   if (botKind === 'supply') {
-    await clearTelegramMenuButton(token, chatId);
-    return { updated: true, error: '', url: '', botKind: 'supply' };
+    const url = canOpenSupplyMiniApp(employee, chatId) ? getSupplyMiniAppUrl() : '';
+    try {
+      if (url) await setChatMenuButton(token, { chatId, text: 'Текущие заявки', url });
+      else await setChatMenuButton(token, { chatId, type: 'default' });
+      return { updated: true, error: '', url, botKind };
+    } catch (error) {
+      return { updated: false, error: String(error.message), url, botKind };
+    }
   }
   const webAppUrlWithToken = buildEmployeeWebAppUrl(employee, { botKind: 'primary' });
   if (!webAppUrlWithToken) {
@@ -391,19 +398,16 @@ async function syncTelegramMenuButton(token, chatId) {
 
 async function sendAuthorizedMessage(token, chatId, text, employee) {
   const botKind = getBotKindByToken(token);
-  await syncTelegramMenuButton(token, chatId);
+  const menu = await syncTelegramMenuButton(token, chatId);
   const reply_markup = getAuthorizedMessageReplyMarkup(employee, { botKind });
   let actualText = String(text || '');
   if (botKind === 'supply' && employee) {
-    const supplyGreetingMarker = 'Используйте кнопки "Сканер QR" и "Заявки" ниже.';
-    if (actualText.includes(supplyGreetingMarker)) {
-      actualText = [
-        `✅ Вы авторизованы в боте отдела снабжения как ${employee.fullName || 'сотрудник'}.`,
-        '',
-        'Этот бот присылает только уведомления о новых заявках на закупки (расходники, запчасти, детали).',
-        'Для работы со сканером QR, этапами заказов и создания заявок в цех используйте основной бот Казнадзеи.',
-      ].join('\n');
-    }
+    actualText = [
+      `Вы авторизованы в боте снабжения как ${employee.fullName || 'сотрудник'}.`,
+      menu.updated && menu.url
+        ? 'Для просмотра откройте «Текущие заявки» в меню чата.'
+        : 'Если вам нужен доступ к списку заявок, обратитесь к администратору.',
+    ].join('\n');
   }
   await sendMessage(token, chatId, actualText, { reply_markup });
 }
@@ -688,6 +692,7 @@ async function handleAuthorizedEmployeeMessage(token, chatId, message, employee)
       `Сотрудник: ${shortFullName(employee.fullName)}`,
     ].join('\n'),
     {
+      supplyRequestKey: supplyRequestKey('workshop', createdRequest._id),
       attachments: (Array.isArray(createdRequest.attachments) ? createdRequest.attachments : []).map((attachment) => ({
         relativePath: String(attachment.relativePath || '').trim(),
         resolver: resolveWorkshopRequestAttachmentAbsolutePath,
@@ -715,6 +720,7 @@ async function processTelegramMessage(token, message, options = {}) {
   const from = message?.from;
 
   if (!chatId || !from) return;
+  if (botKind === 'supply' && message.chat.type !== 'private') return;
   if (await handleInternalSupergroupReply(message)) {
     return;
   }
@@ -747,9 +753,9 @@ async function processTelegramMessage(token, message, options = {}) {
     return Array.from(uniqueById.values());
   })();
   let existingEmployee = EmployeeStore.findByTelegramUserId(from.id, { botKind });
-  if (existingEmployee) {
+  if (existingEmployee && botKind === 'primary') {
     await syncTelegramMenuButton(token, chatId);
-  } else {
+  } else if (!existingEmployee) {
     await clearTelegramMenuButton(token, chatId);
   }
   if (existingEmployee) {
@@ -1091,7 +1097,7 @@ router.post('/telegram/supply/check', requireAdminAccess(), async (req, res) => 
         lastErrorDate: webhook.last_error_date || null,
       } : null,
       recommendedWebhookUrl: getRecommendedWebhookUrl('supply'),
-      telegramWebAppUrl: getTelegramWebAppUrl(),
+      telegramWebAppUrl: getSupplyMiniAppUrl(),
       refreshedAuthorizedEmployees: refreshResult,
     });
   } catch (error) {
@@ -1169,7 +1175,7 @@ router.post('/telegram/supply/webhook/setup', requireAdminAccess(), async (req, 
         lastErrorDate: webhook.last_error_date || null,
       },
       recommendedWebhookUrl: webhookUrl,
-      telegramWebAppUrl: getTelegramWebAppUrl(),
+      telegramWebAppUrl: getSupplyMiniAppUrl(),
       refreshedAuthorizedEmployees: refreshResult,
     });
   } catch (error) {
@@ -1206,16 +1212,20 @@ router.post('/telegram/supply/refresh-authorized', requireAdminAccess(), async (
   if (!token) {
     return res.status(400).json({ message: 'Сначала сохраните токен Telegram-бота снабжения.' });
   }
+  const url = getSupplyMiniAppUrl();
+  if (!url) {
+    return res.status(400).json({ message: 'Для списка заявок укажите публичный HTTPS-адрес и отдельный токен бота снабжения.' });
+  }
   try {
-    await syncTelegramMenuButton(token);
     const refreshResult = await refreshAuthorizedEmployeeAccess(token, { botKind: 'supply' });
+    const activeCount = refreshResult.perEmployee.filter(employee => employee.updated && employee.expectedUrl).length;
     res.json({
       ok: true,
       botKind: 'supply',
-      message: refreshResult.refreshedCount > 0
-        ? 'Кнопки бота снабжения для авторизованных сотрудников обновлены.'
-        : 'Не найдено сотрудников снабжения с привязанным Telegram chat id.',
-      telegramWebAppUrl: getTelegramWebAppUrl(),
+      message: activeCount
+        ? `Меню «Текущие заявки» обновлено для сотрудников: ${activeCount}.`
+        : 'Меню не обновлено. Проверьте получателей заявок и их привязку к боту снабжения.',
+      telegramWebAppUrl: url,
       refreshedAuthorizedEmployees: refreshResult,
     });
   } catch (error) {
@@ -1671,12 +1681,15 @@ router.post('/telegram/employee/get-menu-button', requireAdminAccess(), express.
       return res.status(400).json({ ok: false, message: 'У сотрудника не выбран ни один ТГ-бот.' });
     }
     const primaryKind = kinds.includes('primary') ? 'primary' : kinds[0];
-    const primaryToken = getConfiguredBotToken(primaryKind);
     const chatId = String(employee.telegramChatId || employee.telegramUserId || '').trim();
+    const expectedMenuUrl = kind => kind === 'supply'
+      ? (canOpenSupplyMiniApp(employee, chatId) ? getSupplyMiniAppUrl() : '')
+      : buildEmployeeWebAppUrl(employee, { botKind: kind });
     if (!chatId) {
       return res.json({
         ok: true,
         employeeId,
+        botKind: primaryKind,
         chatId: '',
         menuButton: null,
         type: 'none',
@@ -1686,7 +1699,7 @@ router.post('/telegram/employee/get-menu-button', requireAdminAccess(), express.
         expectedUrl: '',
         urlsMatch: false,
         botKinds: kinds,
-        perKind: kinds.map((k) => ({ botKind: k, menuButton: null, expectedUrl: buildEmployeeWebAppUrl(employee, { botKind: k }) })),
+        perKind: kinds.map(kind => ({ botKind: kind, menuButton: null, expectedUrl: expectedMenuUrl(kind) })),
       });
     }
 
@@ -1700,7 +1713,7 @@ router.post('/telegram/employee/get-menu-button', requireAdminAccess(), express.
             menuButton: null,
             type: 'none',
             actualUrl: '',
-            expectedUrl: buildEmployeeWebAppUrl(employee, { botKind: kind }),
+            expectedUrl: expectedMenuUrl(kind),
             hasEmployeeToken: false,
             urlsMatch: false,
           };
@@ -1708,7 +1721,7 @@ router.post('/telegram/employee/get-menu-button', requireAdminAccess(), express.
         const menuButton = await getChatMenuButton(token, { chatId }).catch(() => null);
         const type = String(menuButton?.type || (menuButton ? 'default' : 'none'));
         const actualUrl = String(menuButton?.web_app?.url || '');
-        const expectedUrl = buildEmployeeWebAppUrl(employee, { botKind: kind });
+        const expectedUrl = expectedMenuUrl(kind);
         const hasPathToken = /\/telegram-app\/t\/[^/?#]{32,}/.test(actualUrl) || /[?&]employeeSessionToken=/.test(actualUrl);
         const urlsMatch = Boolean(expectedUrl && actualUrl && actualUrl.replace(/\/$/, '') === expectedUrl.replace(/\/$/, ''));
         return {
@@ -1728,6 +1741,7 @@ router.post('/telegram/employee/get-menu-button', requireAdminAccess(), express.
     res.json({
       ok: true,
       employeeId,
+      botKind: primaryKind,
       chatId,
       menuButton: primary.menuButton || null,
       type: primary.type || 'none',

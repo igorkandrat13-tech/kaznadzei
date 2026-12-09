@@ -3,6 +3,7 @@ const OrderStore = require('../stores/orderStore');
 const SettingsStore = require('../stores/settingsStore');
 const { sendMessage, sendPhotoWithAttachment, sendMediaGroupWithAttachments } = require('./telegramService');
 const { normalizeEmployeeBotKinds } = require('../stores/employeeStore');
+const { canOpenSupplyMiniApp, getSupplyMiniAppUrl, supplyRequestKey } = require('./supplyMiniApp');
 
 const SECONDS_PER_MINUTE = 60;
 const SECONDS_PER_HOUR = 3600;
@@ -176,22 +177,38 @@ async function notifyEmployeesByIds(employeeIds = [], text = '', options = {}) {
   const sends = [];
   employees.forEach((employee) => {
     const tokens = getEmployeeTelegramBotTokens(employee, { notificationType });
-    tokens.forEach(({ token }) => {
+    tokens.forEach(({ token, botKind }) => {
+      const requestKey = options.supplyRequestKey;
+      const url = botKind === 'supply' && typeof requestKey === 'string'
+        && canOpenSupplyMiniApp(employee, employee.telegramChatId)
+        ? getSupplyMiniAppUrl(requestKey)
+        : '';
+      const extra = url ? {
+        reply_markup: { inline_keyboard: [[{
+          text: requestKey ? 'Открыть заявку' : 'Текущие заявки',
+          web_app: { url },
+        }]] },
+      } : {};
+      const sendText = (message) => {
+        const plain = () => sendMessage(token, employee.telegramChatId, message);
+        return url ? sendMessage(token, employee.telegramChatId, message, extra).catch(plain) : plain();
+      };
       if (photoAttachments.length === 1 && normalizedText) {
-        sends.push(sendPhotoWithAttachment(token, employee.telegramChatId, photoAttachments[0], { caption: normalizedText }).catch(() => (
-          sendMessage(token, employee.telegramChatId, normalizedText)
-        )));
+        const sendPhoto = (markup) => sendPhotoWithAttachment(
+          token, employee.telegramChatId, photoAttachments[0], { caption: normalizedText, ...markup }
+        );
+        const photo = sendPhoto(extra);
+        sends.push((url ? photo.catch(() => sendPhoto({})) : photo).catch(() => sendText(normalizedText)));
       } else if (photoAttachments.length > 1) {
-        sends.push(sendMediaGroupWithAttachments(token, employee.telegramChatId, photoAttachments, { caption: normalizedText }).catch(async () => {
-          if (normalizedText) {
-            await sendMessage(token, employee.telegramChatId, normalizedText);
-          }
-          await Promise.allSettled(
-            photoAttachments.map((photoAttachment) => sendPhotoWithAttachment(token, employee.telegramChatId, photoAttachment))
-          );
-        }));
+        sends.push(sendMediaGroupWithAttachments(token, employee.telegramChatId, photoAttachments, { caption: normalizedText })
+          .then(() => url && sendText(requestKey ? 'Просмотр заявки' : 'Просмотр заявок'), async () => {
+            if (normalizedText) await sendText(normalizedText);
+            await Promise.allSettled(
+              photoAttachments.map((photoAttachment) => sendPhotoWithAttachment(token, employee.telegramChatId, photoAttachment))
+            );
+          }));
       } else if (normalizedText) {
-        sends.push(sendMessage(token, employee.telegramChatId, normalizedText));
+        sends.push(sendText(normalizedText));
       }
     });
   });
@@ -206,6 +223,7 @@ async function notifyMaterialRequestWatchers(text = '', options = {}) {
   await notifyEmployeesByIds(recipientIds, text, {
     notificationType,
     attachments,
+    supplyRequestKey: options.supplyRequestKey,
   });
 }
 
@@ -214,6 +232,7 @@ async function notifySupplyWorkshopRequestCompleted(request = {}, options = {}) 
   if (!text) return;
   await notifyMaterialRequestWatchers(text, {
     notificationType: 'request-only',
+    supplyRequestKey: supplyRequestKey('workshop', request._id),
     attachments: Array.isArray(options?.attachments) ? options.attachments : [],
   });
 }
@@ -223,6 +242,7 @@ async function notifySupplyWorkshopRequestReopened(request = {}, options = {}) {
   if (!text) return;
   await notifyMaterialRequestWatchers(text, {
     notificationType: 'request-only',
+    supplyRequestKey: supplyRequestKey('workshop', request._id),
     attachments: Array.isArray(options?.attachments) ? options.attachments : [],
   });
 }
@@ -276,6 +296,7 @@ async function notifySupplyItemRequestCompleted(item = {}, options = {}) {
   if (!text) return;
   await notifyMaterialRequestWatchers(text, {
     notificationType: 'request-only',
+    supplyRequestKey: options.supplyRequestKey,
     attachments: Array.isArray(options?.attachments) ? options.attachments : [],
   });
 }
@@ -285,6 +306,7 @@ async function notifySupplyItemRequestReopened(item = {}, options = {}) {
   if (!text) return;
   await notifyMaterialRequestWatchers(text, {
     notificationType: 'request-only',
+    supplyRequestKey: options.supplyRequestKey,
     attachments: Array.isArray(options?.attachments) ? options.attachments : [],
   });
 }

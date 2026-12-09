@@ -169,7 +169,9 @@ async function sendPhotoWithAttachment(token, chatId, photoAttachment = {}, extr
     const fields = { chat_id: chatId };
     if (extra && typeof extra === 'object') {
       for (const key of Object.keys(extra)) {
-        fields[key] = extra[key];
+        fields[key] = key === 'reply_markup' && typeof extra[key] === 'object'
+          ? JSON.stringify(extra[key])
+          : extra[key];
       }
     }
     return telegramRequestMultipart(token, 'sendPhoto', fields, [
