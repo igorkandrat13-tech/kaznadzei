@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Снабжение Kaznadzei</title>
+  <title>Список заявок Kaznadzei</title>
   <link rel="stylesheet" href="/telegram-supply/mini-app.css">
   <script defer src="https://telegram.org/js/telegram-web-app.js?65"></script>
   <script defer src="/telegram-supply/mini-app.js"></script>
@@ -11,8 +11,8 @@
 <body>
   <main class="app">
     <header class="toolbar">
-      <span id="app-label">Снабжение</span>
       <button id="fallback-back" class="toolbar-button" type="button" hidden>‹ К списку</button>
+      <span id="app-label">Список заявок</span>
       <button id="close-app" class="toolbar-button" type="button" hidden>Закрыть</button>
     </header>
     <div class="content" id="content">
@@ -30,7 +30,10 @@
         <div class="requests" id="requests"></div>
       </section>
       <section id="detail-view" aria-labelledby="detail-title" hidden>
-        <div class="kicker" id="detail-kicker"></div>
+        <div class="detail-byline">
+          <span>Автор <strong id="detail-author"></strong></span>
+          <span id="detail-created"></span>
+        </div>
         <h1 id="detail-title" tabindex="-1"></h1>
         <p id="detail-description" class="muted"></p>
         <div class="photo-controls" id="photo-controls" hidden></div>
@@ -39,7 +42,9 @@
           <img id="detail-photo" alt="">
           <span aria-hidden="true">Увеличить фото</span>
         </button>
-        <dl class="metadata" id="detail-metadata"></dl>
+        <dl class="metadata" id="detail-metadata" hidden>
+          <div><dt>Заказ</dt><dd id="detail-order"></dd></div>
+        </dl>
         <form class="completion-form" id="completion-form" hidden>
           <label for="completion-comment">Комментарий</label>
           <textarea id="completion-comment" rows="3" maxlength="1000"></textarea>

@@ -173,19 +173,22 @@ function renderList() {
   }));
 }
 
-function showView(inDetail) {
+function showView(item = null) {
+  const inDetail = Boolean(item);
   list.hidden = inDetail;
   detail.hidden = !inDetail;
   byId('request-nav').hidden = !inDetail;
   byId('fallback-back').hidden = !inDetail || Boolean(nativeBack);
-  byId('app-label').hidden = inDetail && !nativeBack;
+  byId('app-label').textContent = inDetail
+    ? 'Заявка' + (item.number ? ' № ' + item.number : '')
+    : 'Список заявок';
   if (inDetail) nativeBack?.show();
   else nativeBack?.hide();
 }
 
 function showList() {
   detailPhoto?.discard();
-  showView(false);
+  showView();
   scroll.scrollTop = listScroll;
   const selectedCard = Array.from(list.querySelectorAll('.request-open')).find(button => button.dataset.requestKey === selectedKey);
   (selectedCard || list).focus({ preventScroll: true });
@@ -223,30 +226,18 @@ function showDetail(index, notice = '') {
   const item = visible[index];
   if (!item) return;
   selectedKey = item.key;
-  showView(true);
+  showView(item);
   updateDetailPosition(index);
-  const kicker = byId('detail-kicker');
-  const statusLabel = item.status === 'completed' ? 'Выполнена' : 'Открыта';
-  kicker.replaceChildren(
-    node('strong', '', item.number ? '№ ' + item.number : ''),
-    node('span', 'badge badge-' + item.status, statusLabel),
-    node('span', 'badge badge-' + item.source, sources[item.source])
-  );
+  const date = Date.parse(item.createdAt);
+  byId('detail-author').textContent = item.author || 'Не указан';
+  byId('detail-created').textContent = Number.isNaN(date) ? 'Дата неизвестна' : dateFormat.format(date);
   const title = byId('detail-title');
   title.textContent = item.title;
   byId('detail-description').textContent = item.description || '';
   byId('detail-description').hidden = !item.description;
-  const date = Date.parse(item.createdAt);
-  const rows = [
-    ['Заказ', orderLabel(item).replace(/^Заказ /, '')],
-    ['Автор', item.author || 'Не указан'],
-    ['Создана', Number.isNaN(date) ? 'Дата неизвестна' : dateFormat.format(date)],
-  ];
-  byId('detail-metadata').replaceChildren(...rows.filter(([, value]) => value).map(([name, value]) => {
-    const row = node('div');
-    row.append(node('dt', '', name), node('dd', '', value));
-    return row;
-  }));
+  const order = orderLabel(item).replace(/^Заказ /, '');
+  byId('detail-order').textContent = order;
+  byId('detail-metadata').hidden = !order;
   completionForm.hidden = item.status !== 'open';
   commentInput.value = '';
   completeDetail.dataset.completeKey = item.key;
