@@ -5,6 +5,7 @@ const sources = { workshop: 'Цех', material: 'Расходники', package:
 const plurals = new Intl.PluralRules('ru');
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
 const byId = id => document.getElementById(id);
+const app = document.querySelector('.app');
 const tabs = document.querySelectorAll('[data-status]');
 const scroll = byId('content');
 const search = byId('search');
@@ -30,6 +31,29 @@ let selectedCard;
 let thumbnailObserver;
 let thumbnails;
 let detailPhoto;
+let resumeFrame;
+
+function syncViewport({ isStateStable = true } = {}) {
+  if (!isStateStable || document.hidden || telegram.isActive === false) return;
+  const height = telegram.viewportStableHeight;
+  if (Number.isFinite(height) && height > 0) {
+    app.style.setProperty('--supply-viewport-height', height + 'px');
+  } else {
+    app.style.removeProperty('--supply-viewport-height');
+  }
+}
+
+function resumeViewport() {
+  if (document.hidden || telegram.isActive === false) return;
+  syncViewport();
+  cancelAnimationFrame(resumeFrame);
+  // Give the resumed WebView a paint even when its size has not changed.
+  app.classList.add('app-resuming');
+  resumeFrame = requestAnimationFrame(() => {
+    syncViewport();
+    resumeFrame = requestAnimationFrame(() => app.classList.remove('app-resuming'));
+  });
+}
 
 async function request(path, signal) {
   const response = await fetch(path, {
@@ -279,6 +303,11 @@ if (telegram?.initData) {
   byId('close-app').hidden = false;
   nativeBack?.onClick(goBack);
   nativeBack?.hide();
+  telegram.onEvent('viewportChanged', syncViewport);
+  telegram.onEvent('activated', resumeViewport);
+  document.addEventListener('visibilitychange', resumeViewport);
+  window.addEventListener('focus', resumeViewport);
+  syncViewport();
   telegram.ready();
   telegram.expand();
 }
