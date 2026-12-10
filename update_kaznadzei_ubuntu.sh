@@ -376,7 +376,9 @@ as_builder node --check "$candidate/server.js"
   || fail 'Новый релиз не содержит собранный клиент или серверные файлы.'
 
 # Служба запускает server.js, который раздаёт клиент из client/build.
-as_builder rm -rf --one-file-system -- "$candidate/client/node_modules" "$npm_cache"
+as_builder rm -rf --one-file-system -- "$candidate/client/node_modules"
+# Пользователь сборки не может удалить сам npm-cache из родительского каталога root (0711).
+remove_build_directory "$npm_cache"
 
 port=$(detect_port)
 wait_until_ready "$port" 2 || fail "Рабочий релиз не прошёл HTTP-проверку на порту $port. Уточните PORT и состояние службы."
