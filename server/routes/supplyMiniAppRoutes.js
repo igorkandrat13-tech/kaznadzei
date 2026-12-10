@@ -1,5 +1,4 @@
 const express = require('express');
-const { createHash } = require('node:crypto');
 const fs = require('fs');
 const path = require('path');
 const EmployeeStore = require('../stores/employeeStore');
@@ -14,26 +13,14 @@ const {
   completeSupplyRequest,
   getSupplyMiniAppToken,
   getSupplyRequests,
+  supplyMiniAppPage,
 } = require('../services/supplyMiniApp');
 
 const router = express.Router();
-const appFiles = path.join(__dirname, '..', 'telegram-supply');
 const orderFiles = path.join(__dirname, '..', 'uploads', 'order-attachments');
 const imageTypes = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/bmp', 'image/avif']);
 const initDataMaxAgeSeconds = 12 * 60 * 60;
 const apiPath = '/api/telegram/supply/mini-app';
-
-let appPage = fs.readFileSync(path.join(appFiles, 'index.html'), 'utf8');
-const assets = new Map();
-for (const name of ['mini-app.css', 'mini-app.js']) {
-  const contents = fs.readFileSync(path.join(appFiles, name));
-  const revision = createHash('sha256').update(contents).digest('hex').slice(0, 16);
-  assets.set(name, { contents, revision });
-  appPage = appPage.replaceAll(
-    SUPPLY_MINI_APP_PATH + '/' + name,
-    SUPPLY_MINI_APP_PATH + '/assets/' + revision + '/' + name
-  );
-}
 
 router.get(SUPPLY_MINI_APP_PATH, (req, res) => {
   res.removeHeader('X-Frame-Options');
@@ -46,11 +33,11 @@ router.get(SUPPLY_MINI_APP_PATH, (req, res) => {
     "base-uri 'none'",
     "form-action 'none'",
   ].join('; '));
-  res.type('html').send(appPage);
+  res.type('html').send(supplyMiniAppPage.html);
 });
 
 router.get(SUPPLY_MINI_APP_PATH + '/assets/:revision/:name', (req, res) => {
-  const asset = assets.get(req.params.name);
+  const asset = supplyMiniAppPage.assets.get(req.params.name);
   if (!asset || asset.revision !== req.params.revision) {
     return res.set('Cache-Control', 'no-store').sendStatus(404);
   }
@@ -59,7 +46,7 @@ router.get(SUPPLY_MINI_APP_PATH + '/assets/:revision/:name', (req, res) => {
     .send(asset.contents);
 });
 
-for (const [name, asset] of assets) {
+for (const [name, asset] of supplyMiniAppPage.assets) {
   router.get(SUPPLY_MINI_APP_PATH + '/' + name, (req, res) => (
     res.set('Cache-Control', 'no-store').type(path.extname(name)).send(asset.contents)
   ));

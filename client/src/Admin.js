@@ -555,8 +555,8 @@ function Admin() {
       }
       setEmployeeSessionLastMenuButtonCheck(data || null);
       if (data?.botKind === 'supply') {
-        if (data.urlsMatch) setSettingsSuccess('Меню «Текущие заявки» настроено.');
-        else setSettingsError('Меню «Текущие заявки» не настроено. Проверьте получателей заявок и обновите кнопки снабжения.');
+        if (data.urlsMatch) setSettingsSuccess('Меню «Список заявок» настроено.');
+        else setSettingsError('Меню «Список заявок» не настроено. Проверьте получателей заявок и обновите кнопки снабжения.');
       } else if (data?.hasEmployeeToken) {
         setSettingsSuccess('✅ Menu Button сотрудника настроен: URL содержит employeeSessionToken!');
       } else if (data?.type === 'web_app') {
@@ -2099,7 +2099,7 @@ function Admin() {
 
             <SectionHeader
               title="📦 Telegram-бот отдела снабжения"
-              description="Присылает уведомления о закупках. Список «Текущие заявки» доступен привязанным получателям заявок."
+              description="Присылает уведомления о закупках. Меню «Список заявок» доступно привязанным получателям заявок."
             />
 
             <div className="form-group">

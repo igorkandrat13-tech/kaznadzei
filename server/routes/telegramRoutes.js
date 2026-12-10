@@ -56,7 +56,7 @@ const {
 const { getRoleDefinitions, getRoleLabel } = require('../config/roles');
 
 const { normalizeEmployeeBotKinds, employeeHasBotKind } = require('../stores/employeeStore');
-const { canOpenSupplyMiniApp, getSupplyMiniAppUrl, supplyRequestKey } = require('../services/supplyMiniApp');
+const { SUPPLY_MENU_LABEL, canOpenSupplyMiniApp, getSupplyMiniAppUrl, supplyRequestKey } = require('../services/supplyMiniApp');
 
 const router = express.Router();
 const EMPLOYEE_QR_SCANNER_BUTTON_TEXT = 'Сканер QR';
@@ -360,7 +360,7 @@ async function syncTelegramMenuButton(token, chatId) {
   if (botKind === 'supply') {
     const url = canOpenSupplyMiniApp(employee, chatId) ? getSupplyMiniAppUrl() : '';
     try {
-      if (url) await setChatMenuButton(token, { chatId, text: 'Текущие заявки', url });
+      if (url) await setChatMenuButton(token, { chatId, text: SUPPLY_MENU_LABEL, url });
       else await setChatMenuButton(token, { chatId, type: 'default' });
       return { updated: true, error: '', url, botKind };
     } catch (error) {
@@ -405,7 +405,7 @@ async function sendAuthorizedMessage(token, chatId, text, employee) {
     actualText = [
       `Вы авторизованы в боте снабжения как ${employee.fullName || 'сотрудник'}.`,
       menu.updated && menu.url
-        ? 'Для просмотра откройте «Текущие заявки» в меню чата.'
+        ? 'Для просмотра откройте «' + SUPPLY_MENU_LABEL + '» в меню чата.'
         : 'Если вам нужен доступ к списку заявок, обратитесь к администратору.',
     ].join('\n');
   }
@@ -1223,7 +1223,7 @@ router.post('/telegram/supply/refresh-authorized', requireAdminAccess(), async (
       ok: true,
       botKind: 'supply',
       message: activeCount
-        ? `Меню «Текущие заявки» обновлено для сотрудников: ${activeCount}.`
+        ? `Меню «${SUPPLY_MENU_LABEL}» обновлено для сотрудников: ${activeCount}.`
         : 'Меню не обновлено. Проверьте получателей заявок и их привязку к боту снабжения.',
       telegramWebAppUrl: url,
       refreshedAuthorizedEmployees: refreshResult,

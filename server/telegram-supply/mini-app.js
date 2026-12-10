@@ -21,6 +21,7 @@ const completionForm = byId('completion-form');
 const commentInput = byId('completion-comment');
 const completeDetail = byId('complete-detail');
 const detailMessage = byId('detail-message');
+const completionConfirm = byId('completion-confirm');
 const pendingCompletions = new Set();
 
 let requests = [];
@@ -29,6 +30,7 @@ let visible = [];
 let selectedIndex = -1;
 let listScroll = 0;
 let selectedKey;
+let completionChoice;
 let thumbnailObserver;
 let thumbnails;
 let detailPhoto;
@@ -162,7 +164,7 @@ function renderList() {
       complete.dataset.completeKey = item.key;
       complete.disabled = pendingCompletions.has(item.key);
       complete.setAttribute('aria-label', 'Выполнить заявку «' + item.title + '»');
-      complete.addEventListener('click', () => completeRequest(item, '', complete));
+      complete.addEventListener('click', () => askToComplete(item, '', complete));
       card.append(complete);
     } else {
       const arrow = node('span', 'request-arrow', '›');
@@ -262,6 +264,18 @@ function showDetail(index, notice = '') {
   title.focus({ preventScroll: true });
 }
 
+function askToComplete(item, comment, button) {
+  if (item?.status !== 'open' || completionChoice || pendingCompletions.has(item.key)) return;
+  completionChoice = { item, comment, button };
+  byId('completion-confirm-title').textContent = item.number
+    ? 'Выполнить заявку № ' + item.number + '?'
+    : 'Выполнить заявку?';
+  byId('completion-confirm-name').textContent = item.title;
+  completionConfirm.returnValue = '';
+  completionConfirm.showModal();
+  nativeBack?.show();
+}
+
 async function completeRequest(item, comment, button) {
   if (item?.status !== 'open' || pendingCompletions.has(item.key)) return;
   pendingCompletions.add(item.key);
@@ -303,13 +317,14 @@ async function completeRequest(item, comment, button) {
 }
 
 function goBack() {
-  if (viewer.open) viewer.close();
+  if (completionConfirm.open) completionConfirm.close();
+  else if (viewer.open) viewer.close();
   else if (!detail.hidden) showList();
 }
 
 async function start() {
   if (!telegram?.initData) {
-    showMessage(message, 'Откройте «Текущие заявки» в личном чате с ботом снабжения.');
+    showMessage(message, 'Откройте «Список заявок» в личном чате с ботом снабжения.');
     return;
   }
   retry.hidden = true;
@@ -338,7 +353,17 @@ tabs.forEach(tab => tab.addEventListener('click', () => {
 }));
 completionForm.addEventListener('submit', event => {
   event.preventDefault();
-  completeRequest(visible[selectedIndex], commentInput.value, completeDetail);
+  askToComplete(visible[selectedIndex], commentInput.value, completeDetail);
+});
+byId('cancel-completion').addEventListener('click', () => completionConfirm.close());
+byId('confirm-completion').addEventListener('click', () => completionConfirm.close('complete'));
+completionConfirm.addEventListener('close', () => {
+  const choice = completionChoice;
+  completionChoice = null;
+  if (detail.hidden) nativeBack?.hide();
+  if (choice && completionConfirm.returnValue === 'complete') {
+    completeRequest(choice.item, choice.comment, choice.button);
+  }
 });
 previous.addEventListener('click', () => showDetail(selectedIndex - 1));
 next.addEventListener('click', () => showDetail(selectedIndex + 1));

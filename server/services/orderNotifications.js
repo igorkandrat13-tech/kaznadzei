@@ -3,7 +3,7 @@ const OrderStore = require('../stores/orderStore');
 const SettingsStore = require('../stores/settingsStore');
 const { sendMessage, sendPhotoWithAttachment, sendMediaGroupWithAttachments } = require('./telegramService');
 const { normalizeEmployeeBotKinds } = require('../stores/employeeStore');
-const { canOpenSupplyMiniApp, getSupplyMiniAppUrl, supplyRequestKey } = require('./supplyMiniApp');
+const { SUPPLY_MENU_LABEL, canOpenSupplyMiniApp, getSupplyMiniAppUrl, supplyRequestKey } = require('./supplyMiniApp');
 
 const SECONDS_PER_MINUTE = 60;
 const SECONDS_PER_HOUR = 3600;
@@ -127,13 +127,22 @@ function getTelegramReadyEmployeesByRole(role) {
 }
 
 async function notifySupplyRequestAuthor({ request, authorEmployeeId, authorChatId, completionComment }) {
+  const recordedChat = String(authorChatId || '').trim();
+  const originalChat = /^[1-9]\d*$/.test(recordedChat) ? recordedChat : '';
   const author = authorEmployeeId
     ? EmployeeStore.findById(authorEmployeeId)
-    : (authorChatId ? EmployeeStore.findByTelegramUserId(authorChatId, { botKind: 'primary' }) : null);
-  const chatId = String(author?.telegramChatId || '').trim();
-  if (!/^[1-9]\d*$/.test(chatId) || chatId !== String(author.telegramUserId)) return 'unavailable';
-  const bots = getEmployeeTelegramBotTokens(author);
-  if (!bots.length) return 'unavailable';
+    : (originalChat ? EmployeeStore.findByTelegramUserId(originalChat, { botKind: 'primary' }) : null);
+  const chatId = String(author?.telegramUserId || '').trim();
+  if (!/^[1-9]\d*$/.test(chatId)) return 'unavailable';
+
+  const tokens = new Set();
+  // Цеховая заявка хранит личный чат, из которого её принял основной бот.
+  if (originalChat === chatId) {
+    const primaryToken = String(SettingsStore.get().telegramBotToken || '').trim();
+    if (primaryToken) tokens.add(primaryToken);
+  }
+  for (const { token } of getEmployeeTelegramBotTokens(author)) tokens.add(token);
+  if (!tokens.size) return 'unavailable';
   const order = request.orderNumber
     ? 'Заказ № ' + request.orderNumber + (request.itemNumber ? ' · изделие № ' + request.itemNumber : '')
     : '';
@@ -143,7 +152,7 @@ async function notifySupplyRequestAuthor({ request, authorEmployeeId, authorChat
     order,
     completionComment && 'Комментарий: ' + completionComment,
   ].filter(Boolean).join('\n');
-  for (const { token } of bots) {
+  for (const token of tokens) {
     try {
       await sendMessage(token, chatId, text, {}, { timeoutMs: 5000 });
       return 'sent';
@@ -213,7 +222,7 @@ async function notifyEmployeesByIds(employeeIds = [], text = '', options = {}) {
         : '';
       const extra = url ? {
         reply_markup: { inline_keyboard: [[{
-          text: requestKey ? 'Открыть заявку' : 'Текущие заявки',
+          text: requestKey ? 'Открыть заявку' : SUPPLY_MENU_LABEL,
           web_app: { url },
         }]] },
       } : {};

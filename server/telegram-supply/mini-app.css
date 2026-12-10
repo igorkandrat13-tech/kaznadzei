@@ -134,6 +134,11 @@ dialog {
 }
 dialog::backdrop { background: #142b40b5; }
 dialog img { display: block; max-width: 100%; max-height: 78dvh; margin: auto; }
+#completion-confirm { width: min(92vw, 370px); }
+.confirm-body { padding: 16px; }
+.confirm-body h2 { margin: 0; font-size: 19px; }
+.confirm-body p { margin: 7px 0 14px; color: var(--muted); overflow-wrap: anywhere; }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
 @media (max-width: 355px) {
   .content, .request-nav { padding-inline: 10px; }
 }

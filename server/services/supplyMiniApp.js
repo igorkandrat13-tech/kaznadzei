@@ -1,3 +1,6 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
 const EmployeeStore = require('../stores/employeeStore');
 const OrderStore = require('../stores/orderStore');
 const SettingsStore = require('../stores/settingsStore');
@@ -5,6 +8,21 @@ const { WorkshopRequestStore } = require('../stores/workshopRequestStore');
 const { load, save } = require('../stores/store');
 
 const SUPPLY_MINI_APP_PATH = '/telegram-supply';
+const SUPPLY_MENU_LABEL = 'Список заявок';
+
+const appFiles = path.join(__dirname, '..', 'telegram-supply');
+const assets = new Map();
+let html = fs.readFileSync(path.join(appFiles, 'index.html'), 'utf8');
+for (const name of ['mini-app.css', 'mini-app.js']) {
+  const contents = fs.readFileSync(path.join(appFiles, name));
+  const revision = createHash('sha256').update(contents).digest('hex').slice(0, 16);
+  assets.set(name, { contents, revision });
+  html = html.replaceAll(
+    SUPPLY_MINI_APP_PATH + '/' + name,
+    SUPPLY_MINI_APP_PATH + '/assets/' + revision + '/' + name
+  );
+}
+const supplyMiniAppPage = { html, assets, revision: createHash('sha256').update(html).digest('hex').slice(0, 16) };
 
 function getSupplyMiniAppToken(settings = SettingsStore.get()) {
   const token = String(settings.telegramSupplyBotToken || '').trim();
@@ -16,6 +34,7 @@ function getSupplyMiniAppUrl(requestKey, settings = SettingsStore.get()) {
   try {
     const url = new URL(SUPPLY_MINI_APP_PATH, settings.publicBaseUrl);
     if (url.protocol !== 'https:' || url.username || url.password) return '';
+    url.searchParams.set('v', supplyMiniAppPage.revision);
     if (requestKey) url.searchParams.set('request', requestKey);
     return url.toString();
   } catch {
@@ -136,10 +155,12 @@ function completeSupplyRequest(key, actor, comment) {
 
 module.exports = {
   SUPPLY_MINI_APP_PATH,
+  SUPPLY_MENU_LABEL,
   canOpenSupplyMiniApp,
   completeSupplyRequest,
   getSupplyMiniAppToken,
   getSupplyMiniAppUrl,
   getSupplyRequests,
+  supplyMiniAppPage,
   supplyRequestKey,
 };

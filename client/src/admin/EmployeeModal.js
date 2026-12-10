@@ -504,7 +504,7 @@ function EmployeeModal({
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
                     <div style={{ fontWeight: 700, color: menuReady ? '#2d7a4a' : '#8a6a11' }}>
                     {isSupplyMenu
-                      ? (menuReady ? 'Меню «Текущие заявки» настроено' : 'Меню «Текущие заявки» не настроено')
+                      ? (menuReady ? 'Меню «Список заявок» настроено' : 'Меню «Список заявок» не настроено')
                       : (lastMenuButtonCheck.hasEmployeeToken ? '✅ Menu Button настроен (с токеном)' : lastMenuButtonCheck.type === 'web_app' ? '🟡 Menu Button web_app (но токен отсутствует в URL!)' : lastMenuButtonCheck.type === 'default' ? '🔴 Menu Button по умолчанию (не web_app!)' : lastMenuButtonCheck.hasChatId ? '⚪ Menu Button: нет настроен' : '⚪ Сотрудник не связан с Telegram')}
                     </div>
                     <Button variant="secondary" onClick={() => copyLink(JSON.stringify(lastMenuButtonCheck, null, 2))}>
